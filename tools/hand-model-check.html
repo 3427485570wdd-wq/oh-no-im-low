@@ -3,6 +3,8 @@
 <h1>本地手部模型检查</h1><p>仅使用官方公开手部样例，不申请摄像头。</p>
 <button id="run">运行模型检查</button><p id="result" role="status">尚未运行</p>
 <img id="sample" src="./fixtures/thumb_up.jpg" alt="官方公开手部测试样例">
+<script>window.OhNoImLow={};</script>
+<script src="../src/hand-gesture.js"></script>
 <script>
 document.querySelector('#run').onclick=async()=>{
  const status=document.querySelector('#result');status.textContent='正在加载本地模型…';
@@ -18,7 +20,14 @@ document.querySelector('#run').onclick=async()=>{
    worker.postMessage({type:'frame',bitmap,timestamp:performance.now(),aspect:image.naturalWidth/image.naturalHeight},[bitmap]);
   }
   if(data.type==='result'){
-   clearTimeout(timeout);status.textContent=data.points?.length===21?'通过：本地模型识别到一只手、21个关键点。':'失败：未识别到完整手部。';
+   clearTimeout(timeout);
+   if(data.points?.length===21){
+    const gesture=new window.OhNoImLow.HandGesture(),samples=[];
+    for(let t=0;t<=800;t+=100)samples.push(gesture.update(data.points,t,data.aspect));
+    status.textContent=samples.every(s=>s.thumbsUp)&&samples.filter(s=>s.thumbConfirmed).length===1
+     ?'通过：本地模型识别到21个关键点；公开样例判为点赞，稳定保持后仅确认一次。静态样例检查不代替真人连续手势实测。'
+     :'失败：模型已识别手部，但点赞姿势或保持确认未通过。关键点：'+JSON.stringify(data.points);
+   }else status.textContent='失败：未识别到完整手部。';
    worker.terminate();
   }
  };

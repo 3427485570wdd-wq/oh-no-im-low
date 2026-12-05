@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>本地面部与联动检查</title>
+<style>
+body{font:16px/1.6 system-ui;margin:28px;color:#5b2152;background:#fff2f7}button{font:inherit;padding:10px 18px;margin:4px 12px 4px 0}img{display:block;max-height:220px;margin:16px 0}iframe{display:block;width:100%;height:720px;border:1px solid #d48aad;margin-top:20px}pre{white-space:pre-wrap}section{margin:24px 0}button:disabled{opacity:.5}
+</style>
+<h1>本地面部与联动检查</h1>
+<p>此页不申请摄像头。真实模型检查使用官方公开照片；联动检查使用合成关键点驱动实际游戏页面，两类结果分别报告。</p>
+<section><h2>真实面部模型</h2><button id="run-model">运行真实模型检查</button><p id="model-result" role="status">尚未运行</p><img id="portrait" src="./fixtures/face-portrait.jpg" alt="官方公开面部模型测试照片"></section>
+<section><h2>合成输入联动</h2><button id="run-flow">运行合成联动检查</button><pre id="flow-result" role="status">尚未运行</pre><iframe id="game" title="合成输入驱动的游戏检查" hidden></iframe></section>
+<script>window.OhNoImLow={};</script>
+<script src="../src/head-motion.js"></script>
+<script>
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function until(test,message,timeout=6000){const start=performance.now();while(!test()){if(performance.now()-start>timeout)throw new Error(message);await sleep(50);}}
+document.querySelector('#run-model').onclick=async()=>{
+ const button=document.querySelector('#run-model'),status=document.querySelector('#model-result');button.disabled=true;
+ const worker=new Worker('../src/hand-worker.js');let done=false,sending=false,attempts=0;
+ const finish=(message)=>{if(done)return;done=true;clearTimeout(timeout);status.textContent=message;worker.terminate();button.disabled=false;};
+ const timeout=setTimeout(()=>finish('失败：本地面部模型检查超时。'),35000);
+ const image=document.querySelector('#portrait');
+ const send=async()=>{if(done||sending)return;sending=true;try{await image.decode();const bitmap=await createImageBitmap(image);worker.postMessage({type:'frame',bitmap,timestamp:performance.now(),aspect:image.naturalWidth/image.naturalHeight},[bitmap]);}catch(error){finish('失败：'+error.message);}finally{sending=false;}};
+ status.textContent='正在加载本地模型与官方照片…';
+ worker.onerror=event=>finish('失败：'+event.message);
+ worker.onmessage=async({data})=>{
+  if(data.type==='error')return finish('失败：'+data.message);
+  if(data.type==='face-state'){
+   if(data.state==='error')return finish('失败：面部模型 '+data.message);
+   if(data.state==='ready'){status.textContent='面部模型已就绪，正在检测官方照片…';await send();}
+  }
+  if(data.type==='result'){
+   if(!data.faceUpdated){if(++attempts<8)setTimeout(send,160);return;}
+   const face=data.face;
+   if(!face?.landmarks?.length)return finish('失败：真实模型未识别到照片中的面部。');
+   if(face.matrix?.data?.length!==16||!face.matrix.data.every(Number.isFinite)||!face.blendshapes?.some(item=>item.categoryName==='jawOpen'))return finish('失败：面部输出缺少有效矩阵或 jawOpen 表情。');
+   const head=new window.OhNoImLow.HeadMotion();
+   for(let time=0;time<=1400;time+=100){head.update(face,time);head.tick(time);}
+   const pose=head.tick(1400);
+   if(!pose.calibrated)return finish('失败：真实关键点已输出，但静态校准未完成。');
+   finish('通过：本地真实模型输出 '+face.landmarks.length+' 个面部点、4×4矩阵与张嘴表情；静态校准完成。此结果不代表真人连续动作已验证。');
+  }
+ };
+ worker.postMessage({type:'init'});
+};
+
+// This camera replacement is confined to the isolated test iframe.
+const cameraStub=`window.OhNoImLow.HandCamera=class {
+ constructor(video,onHand,onState,onFace,onFaceState){Object.assign(this,{onHand,onState,onFace,onFaceState,running:false});window.__flowCamera=this;}
+ async start(){this.running=true;this.onState('searching','合成输入检查');this.onFaceState?.('ready','合成面部已就绪');}
+ stop(){this.running=false;this.onState('off','合成摄像头关闭');}
+};`;
+function handAt(screenX,screenY,ratio=.8){
+ const p=Array.from({length:21},()=>({x:.5,y:.5,z:0}));p[0]={x:.5,y:.75};p[5]={x:.42,y:.52};p[17]={x:.64,y:.52};p[9]={x:.53,y:.45};
+ const palm=(Math.hypot((.42-.64)*4/3,0)+Math.hypot((.5-.53)*4/3,.3))/2;
+ p[8]={x:1-(.08+.84*screenX),y:.1+.8*screenY};p[4]={x:p[8].x+ratio*palm/(4/3),y:p[8].y};return p;
+}
+function thumb(){return [[.51,.82],[.4,.63],[.34,.47],[.32,.32],[.32,.15],[.43,.52],[.40,.41],[.39,.53],[.42,.61],[.50,.50],[.49,.38],[.48,.55],[.50,.64],[.57,.53],[.58,.42],[.57,.57],[.56,.66],[.63,.58],[.65,.49],[.63,.61],[.61,.68]].map(([x,y])=>({x,y,z:0}));}
+function face(yaw=0,depth=50,jaw=0){
+ const c=Math.cos(yaw),s=Math.sin(yaw);
+ return {landmarks:Array.from({length:478},()=>({x:.5,y:.5,z:0})),matrix:{rows:4,columns:4,data:[c,0,-s,0,0,1,0,0,s,0,c,0,0,0,-depth,1]},blendshapes:[{categoryName:'jawOpen',score:jaw}]};
+}
+document.querySelector('#run-flow').onclick=async()=>{
+ const button=document.querySelector('#run-flow'),status=document.querySelector('#flow-result'),iframe=document.querySelector('#game');button.disabled=true;status.textContent='正在加载实际游戏与合成输入…';
+ const log=[];const check=(condition,message)=>{if(!condition)throw new Error(message);log.push('通过：'+message);status.textContent=log.join('\n');};
+ try{
+  const html=await(await fetch('../index.html')).text();
+  const src=html.replace('<head>','<head><base href="'+new URL('../',location.href).href+'">').replace(/<script\s+src="\.\/src\/hand-camera\.js"\s+defer><\/script>/,'<script defer src="data:text/javascript,'+encodeURIComponent(cameraStub)+'"><\/script>');
+  if(src===html||src.includes('src="./src/hand-camera.js"'))throw new Error('无法隔离真实摄像头脚本。');
+  iframe.hidden=false;iframe.srcdoc=src;
+  await new Promise(resolve=>iframe.onload=resolve);
+  const win=iframe.contentWindow,doc=win.document,stage=doc.querySelector('#game-stage');
+  await until(()=>stage?.dataset.entry==='ready'&&doc.querySelector('#game-dialog')?.open,'游戏入场未完成');
+  const cameraButton=[...doc.querySelectorAll('#game-dialog button')].find(b=>b.textContent.includes('开启摄像头'));if(!cameraButton)throw new Error('缺少摄像头入口');cameraButton.click();iframe.focus();doc.querySelector('#game-dialog').focus();
+  const camera=win.__flowCamera;check(camera?.running,'已用合成摄像头启动实际游戏');
+  const pump=async(points,pose,count=1)=>{for(let i=0;i<count;i++){const time=win.performance.now();camera.onFace?.(pose,time,4/3);camera.onHand(points,time,4/3);await sleep(80);}};
+  await pump(null,face(),16);await pump(thumb(),face(),11);
+  check(!doc.querySelector('#game-dialog').open&&stage.dataset.phase==='search','点赞保持后自动开始寻找');
+  const before=doc.querySelector('#world-layer').style.transform;await pump(null,face(.18,42),12);
+  check(doc.querySelector('#world-layer').style.transform!==before,'头部输入改变桌面视角');
+  let portions=0;
+  for(const id of ['F03','F06','F01']){
+   if(stage.dataset.phase==='recovered')break;
+   const food=doc.querySelector('[data-food-id="'+id+'"]'),box=stage.getBoundingClientRect();
+   const normalized=()=>{const r=food.getBoundingClientRect();return{x:(r.left+r.width/2-box.left)/box.width,y:(r.top+r.height/2-box.top)/box.height};};
+   const target=normalized();await pump(handAt(target.x,target.y),face(.18,42),8);const start=normalized();
+   await pump(handAt(target.x,target.y,.1),face(.18,42),2);
+   check(food.parentElement.id==='drag-layer','准确抓起第'+(portions+1)+'件食品');
+   const held=normalized();check(Math.hypot(held.x-start.x,held.y-start.y)<.012,'拿起时没有位置跳变');
+   await pump(handAt(.5,.87,.1),face(.18,42),8);
+   for(let attempt=0;attempt<3&&stage.dataset.phase==='search';attempt++){await pump(handAt(.5,.87,.1),face(.18,42),8);await pump(handAt(.5,.87,.1),face(.18,42,.7),10);}
+   check(stage.dataset.phase==='waiting','张嘴后进入补充等待');portions++;
+   await pump(null,null,110);
+   if(portions===1)check(stage.dataset.phase==='search','第一次补充只缓解，仍需继续寻找');
+  }
+  check(portions>=2&&stage.dataset.phase==='recovered','多次有效补充后才恢复，无手脸也能等待');
+  const records=[...doc.querySelectorAll('#game-dialog button')].find(b=>b.textContent.includes('补充记录'));records?.click();
+  check(doc.querySelector('#game-dialog').textContent.includes('15g'),'摄入记录只记入一份果汁');
+  status.textContent=log.join('\n')+'\n合成联动检查完成；真人光线、坐姿与连续手感需另行实测。';
+ }catch(error){status.textContent=log.join('\n')+'\n失败：'+error.message;}finally{button.disabled=false;}
+};
+</script>
+</html>

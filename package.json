@@ -1,11 +1,11 @@
 {
   "name": "oh-no-im-low",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "private": true,
-  "description": "Oh No, I'm Low! — V0.3 摄像头手势抓取版本",
+  "description": "Oh No, I'm Low! — V0.5 渐进感受与多轮补充",
   "scripts": {
     "dev": "node tools/serve.cjs",
     "start": "node tools/serve.cjs",
-    "test": "node tools/test-game.cjs && node tools/test-hands.cjs"
+    "test": "node tools/test-game.cjs && node tools/test-hands.cjs && node tools/test-hand-flow.cjs && node tools/test-head-motion.cjs && node tools/test-view-flow.cjs"
   }
 }

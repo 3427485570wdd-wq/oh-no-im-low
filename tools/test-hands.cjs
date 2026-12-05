@@ -15,6 +15,28 @@ function hand(ratio = .8, x = .4, y = .25) {
   points[4] = { x: x + ratio * palm / (4 / 3), y };
   return points;
 }
+function thumbsUpHand() {
+  return [
+    [.51,.82], [.4,.63], [.34,.47], [.32,.32], [.32,.15],
+    [.43,.52], [.40,.41], [.39,.53], [.42,.61],
+    [.50,.50], [.49,.38], [.48,.55], [.50,.64],
+    [.57,.53], [.58,.42], [.57,.57], [.56,.66],
+    [.63,.58], [.65,.49], [.63,.61], [.61,.68]
+  ].map(([x,y]) => ({ x, y, z: 0 }));
+}
+function openHand() {
+  const points = thumbsUpHand();
+  for (const [base, middle, tip] of [[5,6,8],[9,10,12],[13,14,16],[17,18,20]]) {
+    points[middle] = { x: points[base].x, y: points[base].y - .14 };
+    points[tip] = { x: points[base].x, y: points[base].y - .35 };
+  }
+  return points;
+}
+function holdThumb(g, start, end, points = thumbsUpHand()) {
+  let sample;
+  for (let time = start; time < end; time += 100) sample = g.update(points, time);
+  return g.update(points, end);
+}
 let count = 0;
 function check(name, run) { run(); count++; console.log('PASS ' + name); }
 check('a closed hand at entry cannot grab until fingers first open', () => {
@@ -54,6 +76,54 @@ check('pinch ratio is stable across hand size; malformed hands are rejected', ()
   g.update(scaled(hand(.8)), 0); assert.equal(g.update(scaled(hand(.1)), 100).pressed, true);
   assert.equal(g.update([], 200).tracked, false);
   const invalid = hand(); invalid[8].x = NaN; assert.equal(g.update(invalid, 300).tracked, false);
+});
+check('thumbs up accepts either hand, different sizes and a modest tilt', () => {
+  const points = thumbsUpHand();
+  const variants = [points, points.map(p => ({ ...p, x: 1-p.x })),
+    points.map(p => ({ ...p, x: .5+(p.x-.5)*.6, y: .5+(p.y-.5)*.6 }))];
+  for (const angle of [-.3,.3]) variants.push(points.map(p => ({
+    x: .5 + ((p.x-.5)*4/3*Math.cos(angle)-(p.y-.5)*Math.sin(angle))/(4/3),
+    y: .5 + (p.x-.5)*4/3*Math.sin(angle)+(p.y-.5)*Math.cos(angle)
+  })));
+  for (const variant of variants) assert.equal(new Gesture().update(variant, 0).thumbsUp, true);
+});
+check('open palm, pinch, fist, pointing and downward/sideways thumb do not start', () => {
+  const fist = thumbsUpHand(); fist[3] = { x:.41,y:.56 }; fist[4] = { x:.49,y:.57 };
+  const pointing = thumbsUpHand(); pointing[8] = { x:.42,y:.23 };
+  const down = thumbsUpHand().map(p => ({ ...p, y:1-p.y }));
+  const sideways = thumbsUpHand().map(p => ({ x:.5-(p.y-.5)/(4/3), y:.5+(p.x-.5)*4/3 }));
+  for (const points of [openHand(), hand(.1), fist, pointing, down, sideways]) {
+    const g = new Gesture(); assert.equal(holdThumb(g, 0, 1000, points).thumbsUp, false);
+    assert.equal(g.update(points, 1100).thumbConfirmed, false);
+  }
+});
+check('thumb must remain raised for 650ms and confirms only once until lowered', () => {
+  const g = new Gesture();
+  assert.equal(g.update(thumbsUpHand(), 0).thumbProgress, 0);
+  const partial = g.update(thumbsUpHand(), 200); assert.ok(partial.thumbProgress > 0 && partial.thumbProgress < 1);
+  g.update(thumbsUpHand(), 400); assert.equal(g.update(thumbsUpHand(), 600).thumbConfirmed, false);
+  assert.equal(g.update(thumbsUpHand(), 650).thumbConfirmed, true);
+  assert.equal(g.update(thumbsUpHand(), 750).thumbConfirmed, false);
+  g.update(openHand(), 850); assert.equal(g.update(thumbsUpHand(), 950).thumbProgress, 0);
+  assert.equal(holdThumb(g, 1050, 1600).thumbConfirmed, true);
+});
+check('loss, pause disarm and malformed points clear the thumb hold', () => {
+  for (const reset of [g => g.update(null, 350), g => g.disarm(), g => g.reset(), g => g.update([], 350)]) {
+    const g = new Gesture(); holdThumb(g, 0, 300); reset(g);
+    assert.equal(g.update(thumbsUpHand(), 400).thumbProgress, 0);
+    assert.equal(g.update(thumbsUpHand(), 600).thumbConfirmed, false);
+    g.update(thumbsUpHand(), 800); g.update(thumbsUpHand(), 1000);
+    assert.equal(g.update(thumbsUpHand(), 1050).thumbConfirmed, true);
+  }
+});
+check('long frame gaps and reversed/repeated/invalid timestamps restart the thumb hold', () => {
+  for (const time of [700,100,200,NaN]) {
+    const g = new Gesture(); g.update(thumbsUpHand(), 0); g.update(thumbsUpHand(), 200);
+    assert.equal(g.update(thumbsUpHand(), time).thumbProgress, 0);
+    const next = Number.isFinite(time) ? time+100 : 300;
+    const sample = g.update(thumbsUpHand(), next);
+    assert.ok(sample.thumbProgress < 1); assert.equal(sample.thumbConfirmed, false);
+  }
 });
 check('local runtime and model hashes match the recorded downloads', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'assets/vendor/mediapipe/manifest.json'), 'utf8'));

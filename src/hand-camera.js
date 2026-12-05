@@ -1,8 +1,9 @@
 (() => {
   "use strict";
   class HandCamera {
-    constructor(video, onResult, onState) {
+    constructor(video, onResult, onState, onFace = () => {}, onFaceState = () => {}) {
       this.video = video; this.onResult = onResult; this.onState = onState;
+      this.onFace = onFace; this.onFaceState = onFaceState;
       this.generation = 0; this.running = false; this.state = "off";
     }
     notify(state, message) { this.state = state; this.onState(state, message); }
@@ -14,12 +15,15 @@
       for (const track of this.stream?.getTracks() || []) track.stop();
       this.stream = null; this.video.pause(); this.video.srcObject = null;
       this.busy = false;
+      this.onFace(null, performance.now(), 4 / 3);
+      if (notify) this.onFaceState("off", "面部识别已关闭");
       if (notify) this.notify("off", "摄像头已关闭");
     }
     async start() {
       this.stop(false);
       const token = this.generation;
       this.notify("loading", "正在开启摄像头并加载手部识别…");
+      this.onFaceState("loading", "正在准备头部视角与张嘴识别…");
       try {
         if (!window.isSecureContext || location.protocol === "file:") throw new Error("context");
         if (!navigator.mediaDevices?.getUserMedia || !window.Worker || !window.OffscreenCanvas || !window.createImageBitmap) throw new Error("unsupported");
@@ -39,6 +43,8 @@
           this.cancelLoading = finish(() => reject(new Error("cancelled")));
           worker.onerror = finish(() => reject(new Error("worker")));
           worker.onmessage = ({ data }) => {
+            if (token !== this.generation) return;
+            if (data.type === "face-state") this.onFaceState(data.state, data.message);
             if (data.type === "ready") finish(resolve)();
             else if (data.type === "error") finish(reject)(new Error("model"));
           };
@@ -47,28 +53,39 @@
         if (token !== this.generation) return;
         worker.onmessage = ({ data }) => {
           if (token !== this.generation) return;
-          this.busy = false; this.lastResult = performance.now();
+          if (data.type === "face-state") { this.onFaceState(data.state, data.message); return; }
           if (data.type === "error") return this.fail("手部识别暂时中断，可以重新开启或改用鼠标。");
-          if (data.type === "result") this.onResult(data.points, data.timestamp, data.aspect);
+          if (data.type === "result") {
+            this.busy = false; this.lastResult = performance.now();
+            this.onResult(data.points, data.timestamp, data.aspect);
+            if (data.faceUpdated) this.onFace(data.face, data.timestamp, data.aspect);
+          }
         };
         worker.onerror = () => this.fail("手部识别暂时中断，可以重新开启或改用鼠标。");
         this.running = true; this.lastFrame = -1; this.lastSent = 0; this.lastResult = performance.now();
-        this.notify("searching", "把一只手放到摄像头前，先松开拇指和食指。");
+        this.notify("searching", "把一只手放到摄像头前，竖起大拇指并保持片刻。");
         const loop = async now => {
           if (!this.running || token !== this.generation) return;
           this.animation = requestAnimationFrame(loop);
           if (document.hidden || this.busy || now - this.lastSent < 66 || this.video.readyState < 2 || this.video.currentTime === this.lastFrame) return;
           this.busy = true; this.lastFrame = this.video.currentTime; this.lastSent = now;
+          let bitmap;
           try {
-            const bitmap = await createImageBitmap(this.video);
+            bitmap = await createImageBitmap(this.video);
             if (!this.running || token !== this.generation) { bitmap.close(); return; }
             worker.postMessage({ type: "frame", bitmap, timestamp: now,
               aspect: this.video.videoWidth / this.video.videoHeight }, [bitmap]);
-          } catch { if (token === this.generation) this.fail("无法读取摄像头画面，可以重新开启或改用鼠标。"); }
+          } catch {
+            bitmap?.close();
+            if (token === this.generation) this.fail("无法读取摄像头画面，可以重新开启或改用鼠标。");
+          }
         };
         this.animation = requestAnimationFrame(loop);
         this.watchdog = setInterval(() => {
-          if (!document.hidden && this.running && performance.now() - this.lastResult > 900) this.onResult(null, performance.now(), 4 / 3);
+          if (!document.hidden && this.running && performance.now() - this.lastResult > 900) {
+            const now = performance.now();
+            this.onResult(null, now, 4 / 3); this.onFace(null, now, 4 / 3);
+          }
         }, 250);
       } catch (error) {
         if (token !== this.generation) return;
@@ -83,7 +100,7 @@
         this.fail(messages[error.name] || messages[error.message] || "手部识别未能启动，请检查模型文件后重试，或先使用鼠标。");
       }
     }
-    fail(message) { this.stop(false); this.notify("error", message); }
+    fail(message) { this.stop(false); this.onFaceState("error", "摄像头已中断，可使用鼠标和空格操作。"); this.notify("error", message); }
   }
   window.OhNoImLow.HandCamera = HandCamera;
 })();

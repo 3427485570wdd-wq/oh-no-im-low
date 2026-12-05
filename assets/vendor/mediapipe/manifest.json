@@ -41,6 +41,19 @@
     "assets/models/hand_landmarker.task": {
       "bytes": 7819105,
       "sha256": "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
+    },
+    "assets/models/face_landmarker.task": {
+      "bytes": 3758596,
+      "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+    }
+  },
+  "face_model_source": "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+  "face_model_retrieved": "2026-12-04",
+  "test_fixtures": {
+    "tools/fixtures/face-portrait.jpg": {
+      "source": "https://storage.googleapis.com/mediapipe-assets/portrait.jpg",
+      "bytes": 176561,
+      "sha256": "a6f11efaa834706db23f275b6115058fa87fc7f14362681e6abe14e82749de3e"
     }
   }
 }

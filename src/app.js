@@ -7,14 +7,26 @@
   const toast = $("feedback"), live = $("announcer");
   let game = rules.create(), drag = null, spaceHeld = false, mouthLatched = false;
   let panel = null, panelBack = null, feedbackLeft = 0, last = performance.now();
-  let inputMode = "mouse", handTracked = false, lastHand = null, missingSince = null;
-  let cameraState = "off", cameraMessage = "摄像头已关闭", cameraStartControl = null, cameraStatusText = null;
+  let inputMode = "mouse", handTracked = false, lastHand = null;
+  let cameraState = "off", cameraMessage = "摄像头已关闭", cameraStartControl = null, cameraStatusText = null, cameraGestureProgress = null;
   let hoveredFood = null;
+  let effectTime = 0, effectStrength = .4, reducedEffects = false, lastEffectRender = -Infinity;
+  const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const cursorHistory = [];
+  const ghostCursors = Array.from({ length: 3 }, () => {
+    const ghost = document.createElement("div"); ghost.className = "hand-cursor cursor-ghost";
+    ghost.innerHTML = $("hand-cursor").innerHTML; ghost.hidden = true;
+    $("cursor-ghosts").append(ghost); return ghost;
+  });
+  let faceState = "off", faceMessage = "开启摄像头后可使用头部视角", faceStatusText = null;
+  let faceMouthOpen = false, lastViewTransform = "";
+  const head = new window.OhNoImLow.HeadMotion(), view = new window.OhNoImLow.SceneView();
+  let headState = head.tick(performance.now());
   const gesture = new window.OhNoImLow.HandGesture();
-  const camera = new window.OhNoImLow.HandCamera($("hand-video"), onHandSample, onCameraState);
-  const suspended = () => dialog.open || document.hidden || (inputMode === "hand" && !handTracked);
+  const camera = new window.OhNoImLow.HandCamera($("hand-video"), onHandSample, onCameraState, onFaceSample, onFaceState);
+  const suspended = () => stage.dataset.entry !== "ready" || dialog.open || document.hidden;
   const active = () => game.phase === "search" && !suspended();
-  const mouthOpen = () => active() && (spaceHeld || mouthLatched);
+  const mouthOpen = () => active() && (spaceHeld || mouthLatched || faceMouthOpen);
   const grams = value => value.toFixed(1).replace(/\.0$/, "");
   const say = message => { live.textContent = message; };
   function feedback(message, seconds = 4) {
@@ -26,16 +38,54 @@
   }
   function updateCameraUI() {
     $("input-mode-label").textContent = inputMode === "hand"
-      ? cameraState === "loading" ? "正在开启手势…" : handTracked ? "手势已识别" : "手势未就绪" : "鼠标操作";
-    $("mode-button").textContent = inputMode === "hand" ? "手势设置" : "开启手势";
+      ? cameraState === "loading" ? "正在开启手势…" : handTracked ? "手势已识别"
+        : cameraState === "error" ? "摄像头已中断" : game.phase === "intro" ? "等待手部" : "手势待命" : "鼠标操作";
+    $("mode-button").textContent = inputMode === "hand" ? "互动设置" : "开启身体互动";
     $("input-mode-label").dataset.ready = String(handTracked);
     if (cameraStatusText && cameraStatusText.textContent !== cameraMessage) cameraStatusText.textContent = cameraMessage;
-    if (cameraStartControl) cameraStartControl.disabled = !handTracked || !lastHand?.ready;
+    if (cameraStartControl) cameraStartControl.disabled = game.phase === "intro" && (!handTracked || !lastHand?.ready);
+    if (cameraGestureProgress) {
+      const progress = handTracked && lastHand?.thumbsUp ? lastHand.thumbProgress : 0;
+      cameraGestureProgress.style.setProperty("--thumb-progress", String(progress || 0));
+      cameraGestureProgress.setAttribute("aria-valuenow", String(Math.round((progress || 0) * 100)));
+    }
+    const faceLabel = faceState === "error" ? "面部功能未启用" : headState.calibrated
+      ? headState.tracked ? "头部视角已就绪" : "视角保持中" : faceState === "ready" ? "正视屏幕，校准视角" : "面部识别准备中";
+    $("face-mode-label").hidden = inputMode !== "hand";
+    if ($("face-mode-label").textContent !== faceLabel) $("face-mode-label").textContent = faceLabel;
+    if (faceStatusText) {
+      const message = faceState === "error" ? faceMessage + " 仍可使用手势，按空格张嘴。"
+        : headState.calibrated ? headState.tracked ? "视角已就绪：靠近放大、后退缩小，左右转头查看；张嘴即可进食。"
+          : "面部暂未识别，保持当前视角。游戏继续，空格仍可张嘴。"
+        : faceState === "ready" ? "自然坐好并正视屏幕约一秒，正在校准视角…" : faceMessage;
+      if (faceStatusText.textContent !== message) faceStatusText.textContent = message;
+    }
+  }
+  function onFaceState(state, message) {
+    faceState = state; faceMessage = message;
+    if (state !== "ready") { head.update(null, performance.now()); faceMouthOpen = false; }
+    updateCameraUI();
+  }
+  function onFaceSample(face, timestamp) {
+    if (inputMode !== "hand") return;
+    if (document.hidden || !document.hasFocus()) { head.disarmMouth(); faceMouthOpen = false; return; }
+    head.update(face, timestamp);
+    if (!active()) head.disarmMouth();
+  }
+  function applyView(now) {
+    headState = head.tick(now);
+    if (inputMode === "hand") view.set(headState.zoom, headState.pan);
+    else view.set(1.18, 0);
+    faceMouthOpen = inputMode === "hand" && headState.tracked && headState.mouthOpen;
+    if (!active()) { head.disarmMouth(); faceMouthOpen = false; }
+    const transform = view.transformCSS();
+    if (transform !== lastViewTransform) { $("world-layer").style.transform = transform; lastViewTransform = transform; }
   }
   function onCameraState(state, message) {
     cameraState = state; cameraMessage = message;
     if (["error", "off", "loading"].includes(state)) {
-      handTracked = false; gesture.reset(); lastHand = null; missingSince = performance.now();
+      handTracked = false; gesture.reset(); lastHand = null;
+      head.update(null, performance.now()); faceMouthOpen = false;
       clearHandHover(); closeMouth();
       if (drag?.kind === "hand") finishDrag(true);
     }
@@ -43,23 +93,30 @@
   }
   function onHandSample(points, timestamp, aspect) {
     if (inputMode !== "hand") return;
-    const wasTracked = handTracked;
+    if (document.hidden || !document.hasFocus()) {
+      gesture.disarm(); lastHand = null; updateCameraUI(); return;
+    }
     const sample = gesture.update(points, timestamp, aspect);
     handTracked = sample.tracked; lastHand = sample;
     if (!sample.tracked) {
-      if (missingSince === null) missingSince = performance.now();
-      if (!["error", "loading"].includes(cameraState)) cameraMessage = "手部暂未识别，游戏已暂停。请把一只手放回摄像头前。";
-      clearHandHover(); closeMouth();
-      if (drag?.kind === "hand") finishDrag(true);
+      if (!["error", "loading"].includes(cameraState)) cameraMessage = game.phase === "intro"
+        ? "把一只手放到镜头前，竖起大拇指并保持片刻，即可开始。"
+        : "手已离开画面，游戏继续。需要拿取时再伸手即可。";
+      clearHandHover();
+      if (drag?.kind === "hand") { finishDrag(true); closeMouth(); }
       updateCameraUI(); return;
     }
-    missingSince = null;
-    if (!wasTracked) last = performance.now();
-    cameraMessage = sample.ready ? "已识别手部，可以开始。食指移动，捏合拿起，松开放下。"
-      : sample.pinching ? "正在捏合；开始前请先松开拇指和食指。" : "已识别手部，请先松开拇指和食指。";
+    cameraMessage = panel === "camera"
+      ? sample.thumbsUp ? "保持点赞，马上" + (game.phase === "intro" ? "开始寻找" : "继续游戏") + "…"
+        : "已识别到手，竖起大拇指并保持片刻，即可" + (game.phase === "intro" ? "开始寻找。" : "继续游戏。")
+      : "手势已识别。食指移动，捏合拿起，松开放下。";
     updateCameraUI();
+    if (sample.thumbConfirmed && dialog.open && panel === "camera") {
+      startWithHand(true); return;
+    }
     const cursor = $("hand-cursor");
     cursor.style.left = sample.x * 100 + "%"; cursor.style.top = sample.y * 100 + "%";
+    cursorHistory.unshift({ x: sample.x, y: sample.y }); cursorHistory.length = Math.min(cursorHistory.length, 8);
     cursor.classList.toggle("is-pinching", sample.pinching);
     if (!active()) { clearHandHover(); return; }
     clearHandHover();
@@ -68,11 +125,15 @@
       for (const node of Array.from(foodLayer.children).reverse()) {
         const item = items.get(node.dataset.foodId);
         if (!item || node.hidden || node.disabled) continue;
-        if (Math.abs(sample.x - item.x) <= item.width / 2 + .008 && Math.abs(sample.y - item.y) <= item.height / 2 + .008) {
+        const center = view.worldToScreen(item);
+        if (Math.abs(sample.x - center.x) <= item.width * view.zoom / 2 + .008 && Math.abs(sample.y - center.y) <= item.height * view.zoom / 2 + .008) {
           hoveredFood = item; node.classList.add("hand-hover"); break;
         }
       }
-      if (sample.pressed && hoveredFood) beginDrag(hoveredFood, "hand", null, sample.x - hoveredFood.x, sample.y - hoveredFood.y);
+      if (sample.pressed && hoveredFood) {
+        const center = view.worldToScreen(hoveredFood);
+        beginDrag(hoveredFood, "hand", null, sample.x - center.x, sample.y - center.y);
+      }
     }
     if (drag?.kind === "hand") {
       moveDrag(sample.x - drag.dx, sample.y - drag.dy);
@@ -81,13 +142,24 @@
   }
   function stopHandMode() {
     inputMode = "mouse"; camera.stop(); gesture.reset(); lastHand = null;
-    handTracked = false; missingSince = null; clearHandHover(); closeMouth();
+    handTracked = false; clearHandHover(); closeMouth();
     if (drag?.kind === "hand") finishDrag(true);
+    head.reset(); faceState = "off"; faceMouthOpen = false;
     updateCameraUI(); last = performance.now();
   }
   function beginCamera() {
     inputMode = "hand"; handTracked = false; lastHand = null; gesture.reset();
-    missingSince = performance.now(); clearHandHover(); camera.start();
+    head.reset(); faceState = "loading"; faceMessage = "正在加载本地面部识别…"; faceMouthOpen = false;
+    clearHandHover(); camera.start();
+  }
+  function startWithHand(thumbConfirmed = false) {
+    if (panel !== "camera" || !dialog.open || document.hidden || !document.hasFocus()) return;
+    if (game.phase === "intro") {
+      if (!handTracked || (!thumbConfirmed && !lastHand?.ready)) return;
+      rules.start(game);
+    }
+    closePanel(); render();
+    say("松开手指后，用食指移动、捏合拿起食品。");
   }
   function useMouse() {
     stopHandMode(); if (game.phase === "intro") rules.start(game);
@@ -99,6 +171,7 @@
   window.addEventListener("pagehide", () => camera.stop(false));
   function place(item) {
     item.node.style.left = item.x * 100 + "%"; item.node.style.top = item.y * 100 + "%";
+    item.node.style.width = item.width * 100 + "%"; item.node.style.height = item.height * 100 + "%";
   }
   for (const food of scene.foods) {
     const node = document.createElement("button");
@@ -110,18 +183,25 @@
     shadow.setAttribute("aria-hidden", "true");
     const image = document.createElement("img"); image.className = "food-art";
     image.src = "./assets/foods/" + food.asset; image.alt = ""; image.draggable = false;
+    if (food.spriteFrame) {
+      const frame = food.spriteFrame;
+      node.dataset.raster = "true";
+      Object.assign(image.style, { inset: "auto", left: -100 * frame.x / frame.width + "%",
+        top: -100 * frame.y / frame.height + "%", width: 100 * frame.sourceWidth / frame.width + "%",
+        height: 100 * frame.sourceHeight / frame.height + "%" });
+    }
     node.append(shadow, image); foodLayer.append(node);
     const item = { ...food, node }; items.set(food.id, item); place(item);
     node.addEventListener("pointerdown", event => {
       if (!active() || drag || event.button !== 0 || node.disabled) return;
       event.preventDefault(); node.focus({ preventScroll: true });
-      const point = toWorld(event);
-      beginDrag(item, "pointer", event.pointerId, point.x - item.x, point.y - item.y);
+      const point = toStage(event), center = view.worldToScreen(item);
+      beginDrag(item, "pointer", event.pointerId, point.x - center.x, point.y - center.y);
       node.setPointerCapture(event.pointerId);
     });
     node.addEventListener("pointermove", event => {
       if (!drag || drag.id !== food.id || drag.pointerId !== event.pointerId) return;
-      const point = toWorld(event); moveDrag(point.x - drag.dx, point.y - drag.dy);
+      const point = toStage(event); moveDrag(point.x - drag.dx, point.y - drag.dy);
     });
     node.addEventListener("pointerup", event => {
       if (drag && drag.pointerId === event.pointerId && !tryEat()) finishDrag(false);
@@ -136,13 +216,16 @@
       }
     });
   }
-  function toWorld(event) {
+  function toStage(event) {
     const box = stage.getBoundingClientRect();
     return { x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height };
   }
   function beginDrag(item, kind, pointerId = null, dx = 0, dy = 0) {
-    drag = { id: item.id, kind, pointerId, dx, dy, fromX: item.x, fromY: item.y };
+    const center = view.worldToScreen(item);
+    drag = { id: item.id, kind, pointerId, dx, dy, fromX: item.x, fromY: item.y,
+      screenX: center.x, screenY: center.y, screenWidth: item.width * view.zoom, screenHeight: item.height * view.zoom };
     $("drag-layer").append(item.node); item.node.classList.add("is-held");
+    placeHeld(item);
     item.node.focus({ preventScroll: true });
     item.node.setAttribute("aria-pressed", "true");
     say("已拿起" + item.name + "，送到下方进食区并张嘴。"); renderMouth();
@@ -150,22 +233,29 @@
   function moveDrag(x, y) {
     if (!drag || !active()) return;
     const item = items.get(drag.id);
-    item.x = Math.max(item.width / 2, Math.min(1 - item.width / 2, x));
-    item.y = Math.max(item.height / 2, Math.min(1 - item.height / 2, y));
-    place(item); renderMouth(); tryEat();
+    drag.screenX = Math.max(drag.screenWidth / 2, Math.min(1 - drag.screenWidth / 2, x));
+    drag.screenY = Math.max(drag.screenHeight / 2, Math.min(1 - drag.screenHeight / 2, y));
+    placeHeld(item); renderMouth(); tryEat();
+  }
+  function placeHeld(item) {
+    item.node.style.left = drag.screenX * 100 + "%"; item.node.style.top = drag.screenY * 100 + "%";
+    item.node.style.width = drag.screenWidth * 100 + "%"; item.node.style.height = drag.screenHeight * 100 + "%";
   }
   function finishDrag(cancelled) {
     if (!drag) return;
     const previous = drag, item = items.get(previous.id);
     const closedMouthDrop = !cancelled && active() && inMouth(item) && !mouthOpen();
     drag = null;
-    if (cancelled) { item.x = previous.fromX; item.y = previous.fromY; place(item); }
+    const point = cancelled ? { x: previous.fromX, y: previous.fromY }
+      : view.screenToWorld({ x: previous.screenX, y: previous.screenY });
+    item.x = Math.max(item.width / 2, Math.min(1 - item.width / 2, point.x));
+    item.y = Math.max(item.height / 2, Math.min(1 - item.height / 2, point.y));
     item.node.classList.remove("is-held"); item.node.removeAttribute("aria-pressed");
     if (previous.pointerId !== null && item.node.hasPointerCapture(previous.pointerId)) item.node.releasePointerCapture(previous.pointerId);
-    foodLayer.append(item.node); renderMouth();
-    if (closedMouthDrop) feedback("还没有吃下：拿起食品，按住空格张嘴。", 4);
+    foodLayer.append(item.node); place(item); renderMouth();
+    if (closedMouthDrop) feedback("还没有吃下：拿起食品，张嘴或按住空格。", 4);
   }
-  function inMouth(item) { return item.x >= .405 && item.x <= .595 && item.y >= .795 && item.y <= .985; }
+  function inMouth(item) { return Boolean(drag && drag.id === item.id && drag.screenX >= .405 && drag.screenX <= .595 && drag.screenY >= .795 && drag.screenY <= .985); }
   function tryEat() {
     if (!drag || !mouthOpen()) return false;
     const item = items.get(drag.id);
@@ -177,7 +267,7 @@
     closeMouth(); stage.focus({ preventScroll: true }); toast.hidden = true; feedbackLeft = 0;
     say("已吃下" + item.name + "，正在等待本次模拟结果。"); render(); return true;
   }
-  function closeMouth() { spaceHeld = false; mouthLatched = false; renderMouth(); }
+  function closeMouth() { spaceHeld = false; mouthLatched = false; faceMouthOpen = false; head.disarmMouth(); renderMouth(); }
   function renderMouth() {
     const open = mouthOpen();
     $("mouth-open").setAttribute("display", open ? "inline" : "none");
@@ -185,6 +275,7 @@
     mouthButton.setAttribute("aria-pressed", String(open)); mouthButton.setAttribute("aria-label", open ? "闭嘴" : "张嘴");
     mouthButton.classList.toggle("is-target", Boolean(drag && inMouth(items.get(drag.id))));
     $("mouth-prompt").hidden = !(active() && drag && inMouth(items.get(drag.id)) && !open);
+    $("mouth-prompt").textContent = inputMode === "hand" && faceState === "ready" ? "张嘴吃下 · 空格也可以" : "按住空格张嘴";
   }
   mouthButton.addEventListener("click", () => {
     if (active()) { mouthLatched = !mouthLatched; renderMouth(); tryEat(); }
@@ -194,9 +285,9 @@
       event.preventDefault(); spaceHeld = true; renderMouth(); tryEat();
     }
     if (drag && drag.kind === "keyboard" && active()) {
-      const delta = event.shiftKey ? .04 : .015, item = items.get(drag.id);
+      const delta = event.shiftKey ? .04 : .015;
       const moves = { ArrowLeft: [-delta, 0], ArrowRight: [delta, 0], ArrowUp: [0, -delta], ArrowDown: [0, delta] };
-      if (moves[event.key]) { event.preventDefault(); moveDrag(item.x + moves[event.key][0], item.y + moves[event.key][1]); }
+      if (moves[event.key]) { event.preventDefault(); moveDrag(drag.screenX + moves[event.key][0], drag.screenY + moves[event.key][1]); }
       else if (event.key === "Escape") { event.preventDefault(); finishDrag(true); }
     } else if (event.key === "Escape" && !dialog.open && ["search", "waiting", "fading"].includes(game.phase)) {
       event.preventDefault(); openPanel("pause");
@@ -204,7 +295,7 @@
   });
   document.addEventListener("keyup", event => { if (event.code === "Space") { spaceHeld = false; renderMouth(); } });
   function autoPause() {
-    closeMouth(); finishDrag(true);
+    closeMouth(); finishDrag(true); gesture.disarm(); lastHand = null; updateCameraUI();
     if (!dialog.open && ["search", "waiting", "fading"].includes(game.phase)) openPanel("pause");
     last = performance.now();
   }
@@ -216,10 +307,7 @@
     button.textContent = label; button.addEventListener("click", callback); return button;
   }
   function closePanel() {
-    if (inputMode === "hand" && !handTracked && ["search", "waiting", "fading"].includes(game.phase)) {
-      openPanel("camera"); return;
-    }
-    gesture.disarm(); clearHandHover();
+    gesture.disarm(); head.disarmMouth(); faceMouthOpen = false; clearHandHover();
     dialog.close(); panel = null; panelBack = null; stage.dataset.suspended = "false"; last = performance.now();
     (game.phase === "search" ? stage : recordButton).focus({ preventScroll: true });
   }
@@ -231,11 +319,12 @@
       item.node.hidden = false; item.node.disabled = false; item.node.classList.remove("is-eaten");
       item.node.removeAttribute("aria-hidden"); item.node.removeAttribute("aria-pressed"); foodLayer.append(item.node); place(item);
     }
+    effectStrength = .4; effectTime = 0; cursorHistory.length = 0;
     feedbackLeft = 0; toast.hidden = true; closePanel(); render(); say("新的一局开始了。在桌面中寻找食品。");
   }
   function openPanel(type, back = null) {
     finishDrag(true); closeMouth(); gesture.disarm(); clearHandHover();
-    cameraStartControl = null; cameraStatusText = null; panel = type; panelBack = back; stage.dataset.suspended = "true";
+    cameraStartControl = null; cameraStatusText = null; cameraGestureProgress = null; faceStatusText = null; panel = type; panelBack = back; stage.dataset.suspended = "true";
     content.replaceChildren(); dialog.dataset.panel = type;
     const icon = document.createElement("div"); icon.className = "panel-emblem"; icon.setAttribute("aria-hidden", "true");
     const heading = document.createElement("h1"); heading.id = "panel-title";
@@ -246,31 +335,35 @@
     if (type === "intro") {
       icon.textContent = "♥"; heading.textContent = "Oh No, I’m Low!";
       subtitle.textContent = "从这张凌乱的桌面开始，用手势或鼠标寻找食品。";
-      body.innerHTML = '<ol class="instruction-list"><li><span>01</span><div><strong>食指移动，捏合抓取</strong><p>开启手势后操作，或选择鼠标拖动食品。</p></div></li><li><span>02</span><div><strong>按住空格键张嘴</strong><p>食品进入进食区并张嘴后，会自动吃下整份。</p></div></li><li><span>03</span><div><strong>等待钟表，再看状态</strong><p>未恢复时继续寻找；寻找倒计时会随本次模拟状态更新。</p></div></li></ol><p class="simulation-note">本游戏为简化模拟，不能用于判断真实血糖或决定补糖量。本版支持手势或鼠标，张嘴仍由空格或点击嘴巴控制。</p>';
+      body.innerHTML = '<ol class="instruction-list"><li><span>01</span><div><strong>自然坐好，点赞开始</strong><p>开启摄像头，正视屏幕约一秒，再竖起拇指开始。</p></div></li><li><span>02</span><div><strong>转头寻找，捏合拿取</strong><p>靠近放大、后退缩小；左右转头查看，食指移动、捏合抓取。</p></div></li><li><span>03</span><div><strong>分次补充，观察变化</strong><p>把食品送到进食区后张嘴；每次补充后等待，未恢复就继续寻找。等待时可放下手。</p></div></li></ol><p class="simulation-note">本游戏为简化模拟，不能用于判断真实血糖或决定补糖量。也可全程使用鼠标与空格。</p>';
       buttons.append(action("开启摄像头", () => { openPanel("camera"); beginCamera(); }), action("使用鼠标开始", useMouse, true));
     } else if (type === "camera") {
-      const handIcon = document.createElement("img"); handIcon.src = "./assets/ui/hand-control.svg"; handIcon.alt = ""; icon.append(handIcon);
-      heading.textContent = "准备好你的手";
-      subtitle.textContent = "一只手就够了；先松开拇指和食指，让系统识别。";
-      body.innerHTML = '<div class="hand-instructions"><p><strong>食指移动</strong><span>控制桌面上的粉色光标</span></p><p><strong>捏合／松开</strong><span>拿起／放下食品</span></p><p><strong>按住空格</strong><span>张嘴进食</span></p></div>';
+      icon.textContent = "👍";
+      heading.textContent = game.phase === "intro" ? "点赞，开始寻找" : "点赞，继续游戏";
+      subtitle.textContent = "一只手就够了。其余四指握拢，拇指朝上，保持片刻。";
+      body.innerHTML = '<div class="thumb-start-guide"><strong>保持点赞，进度填满后自动开始</strong><span class="thumb-start-progress" role="progressbar" aria-label="点赞确认进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></span></div><div class="hand-instructions"><p><strong>头部查看</strong><span>前后缩放 · 左右转头</span></p><p><strong>捏合／松开</strong><span>拿起／放下食品</span></p><p><strong>真实张嘴</strong><span>空格或点击也可以</span></p></div>';
+      cameraGestureProgress = body.querySelector(".thumb-start-progress");
       cameraStatusText = document.createElement("p"); cameraStatusText.className = "camera-status";
       cameraStatusText.setAttribute("role", "status"); body.append(cameraStatusText);
+      faceStatusText = document.createElement("p"); faceStatusText.className = "face-status";
+      faceStatusText.setAttribute("role", "status"); body.append(faceStatusText);
       const privacy = document.createElement("p"); privacy.className = "simulation-note";
-      privacy.textContent = "画面仅在本机识别，不显示、不保存、不上传。识别丢失时游戏暂停；随时可改用鼠标并关闭摄像头。";
+      privacy.textContent = "画面仅在本机识别，不显示、不保存、不上传。开始后可随时放下手，寻找与补糖等待照常进行；随时可改用鼠标。";
       body.append(privacy);
-      cameraStartControl = action(game.phase === "intro" ? "开始寻找" : "继续游戏", () => {
-        if (!handTracked || !lastHand?.ready) return;
-        if (game.phase === "intro") rules.start(game);
-        closePanel(); render();
-      });
+      cameraStartControl = action(game.phase === "intro" ? "点击开始（备用）" : "点击继续（备用）", () => startWithHand(), true);
       cameraStartControl.disabled = true;
-      buttons.append(cameraStartControl, action("重新开启摄像头", beginCamera, true), action("改用鼠标", useMouse, true));
+      buttons.append(cameraStartControl, action("校准视角", () => {
+        head.recalibrate(); faceMouthOpen = false; feedback("自然坐好，正视屏幕约一秒，视角会自动校准。"); updateCameraUI();
+      }, true), action("重新开启摄像头", beginCamera, true), action("改用鼠标", useMouse, true));
       if (game.phase !== "intro") buttons.append(action("重新开始这一局", resetGame, true));
       updateCameraUI();
     } else if (type === "pause") {
       icon.textContent = "Ⅱ"; heading.textContent = "暂停一下"; subtitle.textContent = "寻找、等待和状态变化都已暂停。";
       buttons.append(action("继续游戏", closePanel), action("查看补充记录", () => openPanel("records", "pause"), true));
-      if (inputMode === "hand") buttons.append(action("手势设置", () => openPanel("camera"), true));
+      buttons.append(action(reducedEffects ? "恢复完整感受效果" : "减弱感受效果", () => {
+        reducedEffects = !reducedEffects; render(); openPanel("pause");
+      }, true));
+      if (inputMode === "hand") buttons.append(action("互动设置", () => openPanel("camera"), true));
     } else if (type === "restart") {
       icon.textContent = "↻"; heading.textContent = "重新开始这一局？";
       subtitle.textContent = "桌面食品会回到原位，本局补充记录将清空。";
@@ -348,6 +441,9 @@
     stage.dataset.phase = game.phase; stage.dataset.suspended = String(suspended());
     $("ui-status-progress").setAttribute("width", String(Math.max(0, 440 * ratio)));
     $("ui-status-progress").setAttribute("fill", level >= rules.config.recovery ? "#7ce6a1" : level < rules.config.danger ? "#fa6d9e" : "url(#ui-amber)");
+    $("ui-time-progress").setAttribute("width", String(1432 * rules.timeRatio(game)));
+    $("ui-time-progress").setAttribute("fill", remaining !== null && remaining <= 15 ? "#ff687e" : "url(#ui-amber)");
+    renderSymptoms();
     $("status-description").textContent = level >= rules.config.recovery ? "本局模拟状态已恢复" : level < rules.config.danger ? "本局模拟状态正在接近危险" : "本局模拟状态尚未恢复";
     $("waiting-layer").hidden = !isWaiting;
     if (isWaiting) {
@@ -360,23 +456,50 @@
     pauseButton.disabled = !["search", "waiting", "fading"].includes(game.phase);
     $("restart-button").disabled = game.phase === "intro"; recordButton.disabled = game.phase === "intro";
     mouthButton.disabled = !active();
-    $("mode-button").disabled = ["recovered", "gameover"].includes(game.phase);
+    $("mode-button").disabled = stage.dataset.entry !== "ready" || ["recovered", "gameover"].includes(game.phase);
     $("hand-cursor").hidden = inputMode !== "hand" || !handTracked || !active();
     updateCameraUI();
-    $("interaction-hint").textContent = inputMode === "hand" ? "食指移动 · 捏合抓取 · 空格张嘴 · Esc 暂停" : "鼠标拖动食品 · 空格张嘴 · Esc 暂停";
+    $("interaction-hint").textContent = inputMode === "hand"
+      ? isWaiting ? "可以放下手 · 等待状态变化 · Esc 暂停" : "转头查看 · 捏合拿取 · 张嘴进食 · Esc 暂停"
+      : "鼠标拖动食品 · 空格张嘴 · Esc 暂停";
     for (const item of items.values()) {
       const eaten = game.consumed.includes(item.id); item.node.disabled = eaten || !active();
       if (eaten && (!isWaiting || game.pending.foodId !== item.id || game.waitElapsed >= .35)) item.node.hidden = true;
     }
-    $("ui-hint-face").textContent = isWaiting ? "稍等片刻" : game.phase === "fading" ? "身体状态正在变差" : inputMode === "hand" ? "食指移动 · 捏合抓取" : "鼠标按住食品 · 拖到嘴边";
-    $("ui-hint-hand-mouth").textContent = isWaiting ? "可查看补充记录" : inputMode === "hand" ? "空格张嘴 · 松开放下" : "空格张嘴 · 也可点击嘴巴";
+    $("ui-hint-face").textContent = isWaiting ? "稍等片刻" : game.phase === "fading" ? "身体状态正在变差" : inputMode === "hand" ? "前后缩放 · 左右转头查看" : "鼠标按住食品 · 拖到嘴边";
+    $("ui-hint-hand-mouth").textContent = isWaiting ? inputMode === "hand" ? "可以放下手等待" : "可查看补充记录"
+      : inputMode === "hand" ? "捏合抓取 · 张嘴进食" : "空格张嘴 · 也可点击嘴巴";
     renderMouth();
+  }
+  function renderSymptoms() {
+    const now = performance.now();
+    if (now - lastEffectRender < 33) return;
+    lastEffectRender = now;
+    const amount = reducedEffects ? Math.min(effectStrength, .35) : effectStrength;
+    const moving = !motionPreference.matches && !reducedEffects;
+    stage.style.setProperty("--symptom-dark", String(.04 + .55 * amount * amount));
+    stage.style.setProperty("--symptom-blur", (2.6 * amount * amount).toFixed(2) + "px");
+    stage.style.setProperty("--symptom-clear", (68 - amount * 28).toFixed(1) + "%");
+    stage.style.setProperty("--symptom-breath", String(moving ? .025 * amount * (1 + Math.sin(effectTime * 2)) : 0));
+    stage.style.setProperty("--food-tremor-x", (moving ? Math.sin(effectTime * 19) * amount * 3 : 0).toFixed(2) + "px");
+    stage.style.setProperty("--food-tremor-y", (moving ? Math.sin(effectTime * 23) * amount * 2 : 0).toFixed(2) + "px");
+    stage.dataset.symptom = amount >= .78 ? "3" : amount >= .55 ? "2" : "1";
+    $("symptom-offset-red").setAttribute("dx", String(amount * amount * 2.5));
+    $("symptom-offset-cyan").setAttribute("dx", String(-amount * amount * 2.5));
+    for (let i = 0; i < ghostCursors.length; i++) {
+      const point = cursorHistory[Math.min(cursorHistory.length - 1, (i + 1) * 2)];
+      const ghost = ghostCursors[i]; ghost.hidden = !moving || !point || inputMode !== "hand" || !handTracked || !active();
+      if (point) { ghost.style.left = point.x * 100 + "%"; ghost.style.top = point.y * 100 + "%"; ghost.style.opacity = String(amount * .32 / (i + 1)); }
+    }
   }
   function frame(now) {
     const seconds = Math.max(0, (now - last) / 1000); last = now;
-    if (inputMode === "hand" && !handTracked && missingSince !== null && now - missingSince > 250 &&
-        !dialog.open && ["search", "waiting", "fading"].includes(game.phase)) openPanel("camera");
+    applyView(now);
     const before = game.phase, beforeLevel = game.level; rules.tick(game, seconds, suspended());
+    if (!suspended()) {
+      effectTime += seconds;
+      effectStrength += (rules.symptomStrength(game) - effectStrength) * (1 - Math.exp(-seconds / 1.2));
+    }
     if (!suspended() && feedbackLeft > 0) { feedbackLeft -= seconds; if (feedbackLeft <= 0) toast.hidden = true; }
     if (game.phase !== before) {
       if (game.phase === "search") feedback(game.level > game.pending.from ? "状态有所改善，继续在桌面寻找。" : "还没有明显改善，继续在桌面寻找。");
@@ -385,6 +508,7 @@
     } else if (game.phase === "search" && beforeLevel >= rules.config.danger && game.level < rules.config.danger) {
       feedback("身体状态正在变差，继续在桌面寻找。", 5);
     }
+    if (active() && faceMouthOpen && drag) tryEat();
     render(); requestAnimationFrame(frame);
   }
   function fitStage() {
@@ -396,12 +520,24 @@
     stage.style.width = scene.width * scale + "px"; stage.style.height = scene.height * scale + "px";
   }
   if ("ResizeObserver" in window) new ResizeObserver(fitStage).observe(area); else window.addEventListener("resize", fitStage);
-  fitStage(); render();
-  const ready = image => new Promise((resolve, reject) => {
-    if (image.complete) return image.naturalWidth ? resolve() : reject(new Error(image.src));
-    image.addEventListener("load", resolve, { once: true }); image.addEventListener("error", reject, { once: true });
+  fitStage(); applyView(performance.now()); render();
+  const ready = async image => {
+    if (!image.complete) await new Promise((resolve, reject) => {
+      image.addEventListener("load", resolve, { once: true });
+      image.addEventListener("error", reject, { once: true });
+    });
+    if (!image.naturalWidth) throw new Error(image.src);
+    if (image.decode) await image.decode();
+  };
+  Promise.all(Array.from(stage.querySelectorAll("img"), ready)).then(async () => {
+    stage.dataset.ready = "true"; stage.setAttribute("aria-busy", "false");
+    $("loading-message").hidden = true; stage.dataset.entry = "revealing";
+    // Resolve the entrance itself, rather than delaying an already-loaded scene.
+    if (stage.getAnimations) await Promise.all(stage.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {})));
+    stage.dataset.entry = "ready"; last = performance.now();
+    openPanel("intro"); requestAnimationFrame(frame);
+  }).catch(() => {
+    stage.setAttribute("aria-busy", "false");
+    $("loading-message").textContent = "有素材未能加载，请刷新重试，或检查 assets 文件夹是否完整。";
   });
-  Promise.all(Array.from(stage.querySelectorAll("img"), ready)).then(() => {
-    stage.dataset.ready = "true"; $("loading-message").hidden = true; openPanel("intro"); requestAnimationFrame(frame);
-  }).catch(() => { $("loading-message").textContent = "有素材未能加载，请检查 assets 文件夹是否完整。"; });
 })();
