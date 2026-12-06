@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#31142f">
   <meta name="description" content="Oh No, I'm Low! 在凌乱桌面寻找食品、模拟进食并观察状态变化的互动游戏。">
-  <title>Oh No, I'm Low! · V0.5</title>
+  <title>Oh No, I'm Low! · V0.6</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ctext y='33' font-size='34'%3E%E2%99%A5%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
-  <link rel="preload" href="./assets/desktop-background.png" as="image" fetchpriority="high">
+
   <script src="./src/scene-data.js" defer></script>
   <script src="./src/game-rules.js" defer></script>
   <script src="./src/hand-gesture.js" defer></script>
@@ -17,12 +17,12 @@
   <script src="./src/app.js" defer></script>
 </head>
 <body>
-  <header class="project-header"><p class="project-name">Oh No, I’m Low!</p><div class="header-controls"><span id="input-mode-label" class="input-mode-label">鼠标操作</span><span id="face-mode-label" class="input-mode-label" hidden>视角待命</span><button id="mode-button" class="mode-button" type="button">开启身体互动</button><span class="version-badge">V0.5 · 渐进感受</span></div></header>
+  <header class="project-header"><p class="project-name">Oh No, I’m Low!</p><div class="header-controls"><span id="input-mode-label" class="input-mode-label">鼠标操作</span><span id="face-mode-label" class="input-mode-label" hidden>视角待命</span><button id="mode-button" class="mode-button" type="button">开启身体互动</button><span class="version-badge">V0.6 · 探索桌面</span></div></header>
   <main class="stage-area" id="stage-area">
     <section class="stage" id="game-stage" data-entry="loading" data-ready="false" aria-busy="true" tabindex="-1" aria-label="低血糖互动游戏桌面" aria-describedby="keyboard-help status-description">
       <div class="scene-reveal-layer"><div class="world-layer" id="world-layer" data-layer="world">
-        <img class="desktop-background" src="./assets/desktop-background.png" alt="摆满文具、饰品与日用品的粉紫色桌面" draggable="false" decoding="async" fetchpriority="high">
-        <div class="food-layer" id="food-layer" role="group" aria-label="桌面食品"></div>
+        <div class="desktop-background exploration-desk" aria-hidden="true"><div class="desk-mat"></div><span class="desk-zone zone-left">桌面左侧</span><span class="desk-zone zone-center">正前方</span><span class="desk-zone zone-right">桌面右侧</span></div>
+        <div class="food-layer" id="food-layer" role="group" aria-label="可拾取的桌面物品"></div>
       </div></div>
       <svg class="symptom-defs" width="0" height="0" aria-hidden="true"><defs><filter id="symptom-fringe" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="red"/><feOffset id="symptom-offset-red" in="red" dx="0" result="red-shift"/><feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0" result="cyan"/><feOffset id="symptom-offset-cyan" in="cyan" dx="0" result="cyan-shift"/><feBlend in="red-shift" in2="cyan-shift" mode="screen"/></filter></defs></svg>
       <div class="symptom-periphery" aria-hidden="true"></div><div class="symptom-vignette" aria-hidden="true"></div>
@@ -75,8 +75,11 @@
           <circle cx="120" cy="115" r="72" fill="none" stroke="#ffb2d4" stroke-width="5" opacity=".5"/>
           <circle id="clock-progress" cx="120" cy="115" r="72" fill="none" stroke="#c73189" stroke-width="5" stroke-linecap="round" stroke-dasharray="452.389" transform="rotate(-90 120 115)"/>
         </svg>
-        <span class="waiting-label">稍等片刻</span>
+        <span id="waiting-label" class="waiting-label">正在观察变化</span><span id="waiting-detail" class="waiting-detail"></span>
       </div>
+      <div class="view-controls" id="view-controls" role="group" aria-label="桌面视角"><button id="view-left" type="button" aria-label="向左查看">左侧</button><button id="view-center" type="button">回正</button><button id="view-right" type="button" aria-label="向右查看">右侧</button><button id="view-out" type="button" aria-label="缩小视野">−</button><button id="view-in" type="button" aria-label="放大视野">＋</button></div>
+      <p class="view-position" id="view-position"></p>
+      <button class="practice-start" id="practice-start" type="button" hidden>练习结束，正式开始</button>
       <p id="mouth-prompt" class="mouth-prompt" hidden role="status">按住空格张嘴</p>
       <p class="feedback" id="feedback" hidden></p>
       <p class="loading-message" id="loading-message" role="status">正在加载桌面…</p>
@@ -84,7 +87,7 @@
   </main>
   <footer class="project-footer"><span id="interaction-hint">鼠标拖动食品 · 空格张嘴 · Esc 暂停</span><span class="portrait-hint"> · 横屏操作更方便</span></footer>
   <video id="hand-video" class="camera-source" autoplay muted playsinline aria-hidden="true"></video>
-  <p id="keyboard-help" class="sr-only">食品也支持键盘：按 Tab 选择，回车拿起，方向键移动，按住空格张嘴，回车放下，Esc 取消拿取。也可点击嘴巴切换开合。</p>
+  <p id="keyboard-help" class="sr-only">所有桌面物品都可拾放。滚轮缩放，未拿物品时左右方向键查看两侧。物品也支持键盘：按 Tab 选择，回车拿起，方向键移动，按住空格张嘴，回车放下，Esc 取消拿取。也可点击嘴巴切换开合。</p>
   <p id="search-timer-access" class="sr-only" role="timer" aria-label="剩余寻找时间" aria-live="off">00:45</p>
   <p id="status-description" class="sr-only"></p>
   <div id="announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>

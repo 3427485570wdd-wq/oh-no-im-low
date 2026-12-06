@@ -82,14 +82,24 @@ document.querySelector('#run-flow').onclick=async()=>{
   let portions=0;
   for(const id of ['F03','F06','F01']){
    if(stage.dataset.phase==='recovered')break;
+   const worldFood=win.OhNoImLow.scene.foods.find(item=>item.id===id),turn=-Math.sign(worldFood.x-.5)*.28;
+   await pump(null,face(turn,42),12);
+   const blockerId=id==='F03'?'P01':id==='F06'?'P02':null;
+   if(blockerId){
+    const blocker=doc.querySelector('[data-food-id="'+blockerId+'"]'),r=blocker.getBoundingClientRect(),b=stage.getBoundingClientRect();
+    const x=(r.left+r.width/2-b.left)/b.width,y=(r.top+r.height/2-b.top)/b.height;
+    await pump(handAt(x,y),face(turn,42),8);await pump(handAt(x,y,.1),face(turn,42),2);
+    check(blocker.parentElement.id==='drag-layer','可拿起遮挡食品的日用品');
+    await pump(handAt(.75,.68,.1),face(turn,42),8);await pump(handAt(.75,.68),face(turn,42),8);
+   }
    const food=doc.querySelector('[data-food-id="'+id+'"]'),box=stage.getBoundingClientRect();
    const normalized=()=>{const r=food.getBoundingClientRect();return{x:(r.left+r.width/2-box.left)/box.width,y:(r.top+r.height/2-box.top)/box.height};};
-   const target=normalized();await pump(handAt(target.x,target.y),face(.18,42),8);const start=normalized();
-   await pump(handAt(target.x,target.y,.1),face(.18,42),2);
+   const target=normalized();await pump(handAt(target.x,target.y),face(turn,42),8);const start=normalized();
+   await pump(handAt(target.x,target.y,.1),face(turn,42),2);
    check(food.parentElement.id==='drag-layer','准确抓起第'+(portions+1)+'件食品');
    const held=normalized();check(Math.hypot(held.x-start.x,held.y-start.y)<.012,'拿起时没有位置跳变');
-   await pump(handAt(.5,.87,.1),face(.18,42),8);
-   for(let attempt=0;attempt<3&&stage.dataset.phase==='search';attempt++){await pump(handAt(.5,.87,.1),face(.18,42),8);await pump(handAt(.5,.87,.1),face(.18,42,.7),10);}
+   await pump(handAt(.5,.87,.1),face(turn,42),8);
+   for(let attempt=0;attempt<3&&stage.dataset.phase==='search';attempt++){await pump(handAt(.5,.87,.1),face(turn,42),8);await pump(handAt(.5,.87,.1),face(turn,42,.7),10);}
    check(stage.dataset.phase==='waiting','张嘴后进入补充等待');portions++;
    await pump(null,null,110);
    if(portions===1)check(stage.dataset.phase==='search','第一次补充只缓解，仍需继续寻找');

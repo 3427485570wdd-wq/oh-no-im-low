@@ -1,8 +1,8 @@
 {
   "name": "oh-no-im-low",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
-  "description": "Oh No, I'm Low! — V0.5 渐进感受与多轮补充",
+  "description": "Oh No, I’m Low! — 可探索桌面与物品拾放样板",
   "scripts": {
     "dev": "node tools/serve.cjs",
     "start": "node tools/serve.cjs",

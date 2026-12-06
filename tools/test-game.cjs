@@ -103,6 +103,7 @@ check('every referenced local asset exists and stays below the deployment limit'
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   const assets = [...html.matchAll(/(?:src|href)="(\.\/[^"?#]+)"/g)].map(match => match[1]);
   for (const food of context.window.OhNoImLow.scene.foods) assets.push('assets/foods/' + food.asset);
+  for (const prop of context.window.OhNoImLow.scene.props) assets.push('assets/props/' + prop.asset);
   for (const file of new Set(assets)) {
     const stat = fs.statSync(path.join(root, file));
     assert.ok(stat.isFile(), file); assert.ok(stat.size < 25 * 1024 * 1024, 'Oversize file: ' + file);

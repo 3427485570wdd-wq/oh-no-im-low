@@ -27,7 +27,7 @@ function harness(productionDrag = false) {
     stage: { dataset: { entry: 'ready' }, focus() {} },
     dialog: { open: false, close() { this.open = false; } },
     recordButton: { focus() {} }, toast: { hidden: true },
-    inputMode: 'hand', handTracked: false, lastHand: null, effectTime:0, effectStrength:.4, cursorHistory:[],
+    practice: false, mousePan: 0, mouseZoom: 1.18, scene: null, inputMode: 'hand', handTracked: false, lastHand: null, effectTime:0, effectStrength:.4, cursorHistory:[],
     faceMouthOpen: false, spaceHeld: false, mouthLatched: false, headState: null, lastViewTransform: '',
     cameraState: 'searching', cameraMessage: '', panel: null, panelBack: null,
     hoveredFood: null, drag: null, feedbackLeft: 0, last: 0,
@@ -45,11 +45,12 @@ function harness(productionDrag = false) {
     vm.runInContext(fs.readFileSync(path.join(root, 'src', file), 'utf8'), context);
   }
   context.rules = context.window.OhNoImLow.rules;
+  context.scene = context.window.OhNoImLow.scene;
   context.game = context.rules.create(); context.rules.start(context.game);
   context.gesture = new context.window.OhNoImLow.HandGesture();
   context.head = new context.window.OhNoImLow.HeadMotion();
   context.view = new context.window.OhNoImLow.SceneView();
-  const dragFunctions = productionDrag ? app.slice(app.indexOf('  function place('), app.indexOf('  for (const food of scene.foods)'))
+  const dragFunctions = productionDrag ? app.slice(app.indexOf('  function place('), app.indexOf('  for (const food of [...scene.foods, ...scene.props])'))
     + controllerFunction('toStage', 'renderMouth') : '';
   vm.runInContext(definitions + '\n' + functions + '\n' + dragFunctions
     + '\nglobalThis.controller = { onHandSample, closePanel, frame, suspended, applyView'
