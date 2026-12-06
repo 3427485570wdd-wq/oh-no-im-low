@@ -71,6 +71,24 @@ body {
   will-change: transform;
 }
 .scene-reveal-layer { z-index: 0; }
+.world-layer { filter: blur(var(--scene-blur, 0px)); }
+.symptom-periphery, .symptom-vignette {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none;
+}
+.symptom-periphery {
+  backdrop-filter: blur(var(--peripheral-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--peripheral-blur, 0px));
+  mask-image: radial-gradient(ellipse at 50% 47%, transparent 30%, #000 74%);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 47%, transparent 30%, #000 74%);
+}
+.symptom-vignette {
+  /* closest-side puts black at the middle of every edge, not only the corners.
+     The clear opening contracts as time passes; the fixed UI sits above it. */
+  background: radial-gradient(ellipse closest-side at 50% 48%,
+    transparent var(--vision-clear, 84%),
+    #09051080 calc(var(--vision-clear, 84%) + 18%), #020105fa 100%);
+  opacity: var(--vignette-opacity, 0);
+}
 .desktop-background {
   display: block;
   object-fit: fill;
@@ -121,7 +139,7 @@ body {
   background: #4f223547; filter: blur(3px);
 }
 .ui-layer {
-  z-index: 7;
+  z-index: 2;
   pointer-events: none;
 }
 .ui-layer > img {
@@ -130,7 +148,7 @@ body {
 }
 .ui-layer > svg { display: block; width: 100%; height: 100%; }
 .scene-shade { position: absolute; inset: 0; z-index: 1; background: #08040c; opacity: 0; pointer-events: none; }
-.hotspot { position: absolute; z-index: 9; border: 0; padding: 0; color: transparent; background: transparent; cursor: pointer; border-radius: 999px; touch-action: manipulation; }
+.hotspot { position: absolute; z-index: 4; border: 0; padding: 0; color: transparent; background: transparent; cursor: pointer; border-radius: 999px; touch-action: manipulation; }
 .hotspot:disabled { cursor: default; }
 .hotspot:hover:not(:disabled) { box-shadow: inset 0 0 0 2px #fff4c355; }
 .hotspot:focus-visible { outline: 3px solid #fff3be; outline-offset: 0; }
@@ -286,41 +304,3 @@ dialog[open]::backdrop { animation: backdrop-arrive 260ms ease-out both; }
 .panel-emblem img { display:block; width:72px; height:72px; margin:0 auto; }
 
 .mouth-prompt { position:absolute; z-index:7; top:73%; left:50%; transform:translateX(-50%); margin:0; padding:.6% 1.8%; border:2px solid #ffd2ea; border-radius:99px; background:linear-gradient(#c653ac,#8e2b7e); color:#fff4cf; font-size:clamp(12px,1.7cqw,24px); font-weight:800; box-shadow:0 2px 0 #602052; pointer-events:none; }
-
-/* Symptoms affect the perceived scene; HUD and hit coordinates stay stable. */
-.stage[data-symptom="3"] .food-art { filter:url(#symptom-fringe); }
-.symptom-defs { position:absolute; pointer-events:none; }
-.symptom-periphery,.symptom-vignette { position:absolute; inset:0; z-index:6; pointer-events:none; }
-.symptom-periphery { mask-image:radial-gradient(ellipse at 50% 48%,transparent 20%,#000 var(--symptom-clear,60%)); -webkit-mask-image:radial-gradient(ellipse at 50% 48%,transparent 20%,#000 var(--symptom-clear,60%)); }
-.symptom-vignette { background:radial-gradient(ellipse at 50% 48%,transparent 25%,rgb(21 4 26 / var(--symptom-dark,.12)) 78%,rgb(10 2 15 / calc(var(--symptom-dark,.12) + .14)) 100%); box-shadow:inset 0 0 80px rgb(45 9 39 / var(--symptom-breath,0)); }
-.food.is-held .food-art { transform:translate(var(--food-tremor-x,0px),var(--food-tremor-y,0px)); }
-.cursor-ghost { filter:none; }
-@media(prefers-reduced-motion:reduce){.cursor-ghost{display:none}.food.is-held .food-art{transform:none}}
-
-.stage[data-symptom="2"] .symptom-periphery,.stage[data-symptom="3"] .symptom-periphery{backdrop-filter:blur(var(--symptom-blur,0px));-webkit-backdrop-filter:blur(var(--symptom-blur,0px));}
-
-/* V0.6: a continuous tabletop, with every discrete prop rendered independently. */
-.world-layer { width:200%; left:-50%; }
-.exploration-desk {
-  background:repeating-linear-gradient(0deg,transparent 0 50px,#a9685e17 51px 52px),linear-gradient(105deg,#e6ad93,#f0c4a6 45%,#d89987);
-  box-shadow:inset 0 22px 50px #67314d55,inset 0 -25px 40px #98505e44;
-}
-.desk-mat { position:absolute; left:4%; right:4%; top:23%; bottom:23%; border:3px solid #f3d1e5; border-radius:26px; background:repeating-linear-gradient(0deg,transparent 0 29px,#fff0fa33 30px 31px),repeating-linear-gradient(90deg,transparent 0 29px,#fff0fa33 30px 31px),linear-gradient(100deg,#ce9ebc,#cdb1ce 55%,#c095bf); box-shadow:0 5px 15px #63325e44,inset 0 0 0 5px #dcbad2; }
-.desk-zone { position:absolute; top:69%; color:#775374; font-size:clamp(12px,1.4cqw,22px); letter-spacing:.16em; opacity:.65; }
-.zone-left { left:10%; }.zone-center{left:47%;}.zone-right{right:9%;}
-.drag-layer { z-index:10; }
-.drag-layer .food { pointer-events:none; }
-.drag-layer .food.is-held { pointer-events:auto; }
-.mouth-prompt { z-index:12; top:72%; }
-.feedback { z-index:12; top:24%; font-size:clamp(12px,1.25cqw,20px); }
-.view-controls { position:absolute; z-index:11; left:3%; top:19%; display:flex; gap:5px; }
-.view-controls button,.practice-start { border:1px solid #edb0d2; border-radius:12px; padding:7px 11px; background:#67305be8; color:#fff4e9; cursor:pointer; font-size:clamp(12px,1.15cqw,18px); box-shadow:0 2px 5px #6b365b33; }
-.view-controls button:disabled { opacity:.5; cursor:default; }
-.view-position { position:absolute; z-index:7; right:3%; top:19%; margin:0; color:#fff3e6; background:#67305bd9; padding:7px 12px; border-radius:12px; font-size:clamp(12px,1.15cqw,18px); pointer-events:none; }
-.practice-start { position:absolute; z-index:12; top:31%; left:50%; transform:translateX(-50%); background:#8e3e86; border:2px solid #fff0c8; }
-.waiting-label { max-width:85%; text-align:center; }
-.waiting-detail { margin-top:10px; padding:8px 14px; border-radius:16px; background:#672659e8; color:#fff4e6; font-size:clamp(12px,1.3cqw,20px); }
-.ending-recap { padding:16px; border-radius:16px; background:#f9dbea; line-height:1.8; }
-.food:focus-visible { outline:2px dashed #fff1bc; outline-offset:4px; border-radius:12px; }
-
-.hand-cursor { z-index:11; }

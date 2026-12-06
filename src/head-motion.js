@@ -27,25 +27,22 @@
     return { yaw, depth };
   }
   class SceneView {
-    constructor(zoom = BASE_ZOOM, pan = 0) {
-      this.span = window.OhNoImLow?.scene?.explorationWidth || 1; this.set(zoom, pan);
-    }
+    constructor(zoom = BASE_ZOOM, pan = 0) { this.set(zoom, pan); }
     set(zoom, pan) {
       this.zoom = clamp(Number.isFinite(zoom) ? zoom : BASE_ZOOM, MIN_ZOOM, MAX_ZOOM);
       this.pan = clamp(Number.isFinite(pan) ? pan : 0, -1, 1);
       return this;
     }
-    get scaleX() { return this.zoom * this.span; }
-    get shiftX() { return -(this.scaleX - 1) * this.pan / 2; }
+    get shiftX() { return -(this.zoom - 1) * this.pan / 2; }
     worldToScreen(point) {
-      return { x: .5 + (point.x - .5) * this.scaleX + this.shiftX,
+      return { x: .5 + (point.x - .5) * this.zoom + this.shiftX,
         y: .5 + (point.y - .5) * this.zoom };
     }
     screenToWorld(point) {
-      return { x: .5 + (point.x - .5 - this.shiftX) / this.scaleX,
+      return { x: .5 + (point.x - .5 - this.shiftX) / this.zoom,
         y: .5 + (point.y - .5) / this.zoom };
     }
-    transformCSS() { return "translateX(" + this.shiftX / this.span * 100 + "%) scale(" + this.zoom + ")"; }
+    transformCSS() { return "translateX(" + this.shiftX * 100 + "%) scale(" + this.zoom + ")"; }
   }
   class HeadMotion {
     constructor() { this.reset(); }

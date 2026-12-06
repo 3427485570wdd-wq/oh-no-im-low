@@ -28,8 +28,8 @@ check('pickup preserves projected location and visual size at every view edge', 
     c.controller.beginDrag(item, 'pointer', null, .01, -.02);
     assert.equal(item.node.parentElement, heldLayer);
     near(c.drag.screenX, before.x); near(c.drag.screenY, before.y);
-    near(c.drag.screenWidth, item.width * c.view.scaleX); near(c.drag.screenHeight, item.height * zoom);
-    near(parseFloat(item.node.style.left) / 100, before.x); near(parseFloat(item.node.style.width) / 100, item.width * c.view.scaleX);
+    near(c.drag.screenWidth, item.width * zoom); near(c.drag.screenHeight, item.height * zoom);
+    near(parseFloat(item.node.style.left) / 100, before.x); near(parseFloat(item.node.style.width) / 100, item.width * zoom);
   }
 });
 check('held motion stays in screen space while the desktop continues moving', () => {
@@ -66,43 +66,5 @@ check('explicit close disarms face input without discarding head calibration', (
   c.faceMouthOpen = true; c.spaceHeld = true; c.mouthLatched = true; c.controller.closeMouth();
   assert.equal(c.faceMouthOpen, false); assert.equal(c.spaceHeld, false); assert.equal(c.mouthLatched, false);
   assert.equal(c.head.mouthOpen, false); assert.equal(c.head.mouthArmed, false); assert.equal(c.head.calibrated, true);
-});
-check('side foods require exploration and every food is reachable at every supported zoom', () => {
-  const { c } = setup();
-  for (const zoom of [1, 1.18, 1.55]) {
-    c.view.set(zoom, 0);
-    for (const id of ['F03', 'F01', 'F06', 'F07']) {
-      const food = c.scene.foods.find(item => item.id === id), point = c.view.worldToScreen(food);
-      assert.ok(point.x < 0 || point.x > 1, `${id} must need a side view at ${zoom}`);
-    }
-    for (const food of c.scene.foods) {
-      const pan = Math.max(-1, Math.min(1, (food.x - .5) * c.view.scaleX * 2 / (c.view.scaleX - 1)));
-      c.view.set(zoom, pan); const point = c.view.worldToScreen(food);
-      assert.ok(point.x - food.width * c.view.scaleX / 2 >= 0);
-      assert.ok(point.x + food.width * c.view.scaleX / 2 <= 1);
-    }
-  }
-});
-check('a nonfood prop can be picked up and placed, but never eaten or billed', () => {
-  const { c, item } = setup(); const prop = c.scene.props[0];
-  Object.assign(item, prop); delete item.carbs; delete item.firstResponse;
-  c.items.set(item.id, item); c.controller.beginDrag(item, 'hand');
-  c.controller.moveDrag(.5, .88); c.faceMouthOpen = true;
-  assert.equal(c.controller.tryEat(), false); assert.equal(c.game.records.length, 0);
-  c.controller.finishDrag(false); assert.equal(c.drag, null);
-  assert.ok(item.y + item.height / 2 <= .74); assert.equal(item.node.parentElement, c.foodLayer);
-});
-check('untimed practice completes the eating gesture without consuming or advancing time', () => {
-  const { c, item } = setup(); c.practice = true; c.step(60);
-  assert.equal(c.rules.remainingSearchSeconds(c.game), 45);
-  c.controller.beginDrag(item, 'hand'); c.faceMouthOpen = true; c.controller.moveDrag(.5, .87);
-  assert.equal(c.game.records.length, 0); assert.equal(c.game.consumed.length, 0);
-  assert.equal(c.game.phase, 'search'); assert.equal(c.drag, null); assert.equal(c.faceMouthOpen, false);
-});
-check('cancelling a prop pickup restores its exact original position even near the back edge', () => {
-  const { c, item } = setup(); Object.assign(item, c.scene.props.find(prop => prop.id === 'P10'));
-  const original = { x: item.x, y: item.y }; c.items.set(item.id, item);
-  c.controller.beginDrag(item, 'hand'); c.controller.moveDrag(.5, .65); c.controller.finishDrag(true);
-  near(item.x, original.x); near(item.y, original.y);
 });
 console.log(`${checks} view-flow checks passed.`);

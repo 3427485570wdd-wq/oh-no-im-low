@@ -5,20 +5,12 @@
   const dialog = $("game-dialog"), content = $("panel-content"), items = new Map();
   const pauseButton = $("pause-button"), recordButton = $("record-button"), mouthButton = $("mouth-button");
   const toast = $("feedback"), live = $("announcer");
-  let practice = false, mousePan = 0, mouseZoom = 1.18;
   let game = rules.create(), drag = null, spaceHeld = false, mouthLatched = false;
   let panel = null, panelBack = null, feedbackLeft = 0, last = performance.now();
   let inputMode = "mouse", handTracked = false, lastHand = null;
   let cameraState = "off", cameraMessage = "摄像头已关闭", cameraStartControl = null, cameraStatusText = null, cameraGestureProgress = null;
   let hoveredFood = null;
-  let effectTime = 0, effectStrength = .4, reducedEffects = false, lastEffectRender = -Infinity;
-  const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const cursorHistory = [];
-  const ghostCursors = Array.from({ length: 3 }, () => {
-    const ghost = document.createElement("div"); ghost.className = "hand-cursor cursor-ghost";
-    ghost.innerHTML = $("hand-cursor").innerHTML; ghost.hidden = true;
-    $("cursor-ghosts").append(ghost); return ghost;
-  });
+  let lastSymptomStyle = "";
   let faceState = "off", faceMessage = "开启摄像头后可使用头部视角", faceStatusText = null;
   let faceMouthOpen = false, lastViewTransform = "";
   const head = new window.OhNoImLow.HeadMotion(), view = new window.OhNoImLow.SceneView();
@@ -76,7 +68,7 @@
   function applyView(now) {
     headState = head.tick(now);
     if (inputMode === "hand") view.set(headState.zoom, headState.pan);
-    else view.set(mouseZoom, mousePan);
+    else view.set(1.18, 0);
     faceMouthOpen = inputMode === "hand" && headState.tracked && headState.mouthOpen;
     if (!active()) { head.disarmMouth(); faceMouthOpen = false; }
     const transform = view.transformCSS();
@@ -117,7 +109,6 @@
     }
     const cursor = $("hand-cursor");
     cursor.style.left = sample.x * 100 + "%"; cursor.style.top = sample.y * 100 + "%";
-    cursorHistory.unshift({ x: sample.x, y: sample.y }); cursorHistory.length = Math.min(cursorHistory.length, 8);
     cursor.classList.toggle("is-pinching", sample.pinching);
     if (!active()) { clearHandHover(); return; }
     clearHandHover();
@@ -127,7 +118,7 @@
         const item = items.get(node.dataset.foodId);
         if (!item || node.hidden || node.disabled) continue;
         const center = view.worldToScreen(item);
-        if (Math.abs(sample.x - center.x) <= item.width * view.scaleX / 2 + .008 && Math.abs(sample.y - center.y) <= item.height * view.zoom / 2 + .008) {
+        if (Math.abs(sample.x - center.x) <= item.width * view.zoom / 2 + .008 && Math.abs(sample.y - center.y) <= item.height * view.zoom / 2 + .008) {
           hoveredFood = item; node.classList.add("hand-hover"); break;
         }
       }
@@ -162,8 +153,7 @@
     closePanel(); render();
     say("松开手指后，用食指移动、捏合拿起食品。");
   }
-  function useMouse(practiceMode = false) {
-    practice = practiceMode;
+  function useMouse() {
     stopHandMode(); if (game.phase === "intro") rules.start(game);
     closePanel(); render();
   }
@@ -175,7 +165,7 @@
     item.node.style.left = item.x * 100 + "%"; item.node.style.top = item.y * 100 + "%";
     item.node.style.width = item.width * 100 + "%"; item.node.style.height = item.height * 100 + "%";
   }
-  for (const food of [...scene.foods, ...scene.props]) {
+  for (const food of scene.foods) {
     const node = document.createElement("button");
     node.type = "button"; node.className = "food"; node.dataset.foodId = food.id;
     node.dataset.standing = String(Boolean(food.standing));
@@ -184,7 +174,7 @@
     const shadow = document.createElement("span"); shadow.className = "food-shadow";
     shadow.setAttribute("aria-hidden", "true");
     const image = document.createElement("img"); image.className = "food-art";
-    image.src = "./assets/" + (food.carbs === undefined ? "props/" : "foods/") + food.asset; image.alt = ""; image.draggable = false;
+    image.src = "./assets/foods/" + food.asset; image.alt = ""; image.draggable = false;
     if (food.spriteFrame) {
       const frame = food.spriteFrame;
       node.dataset.raster = "true";
@@ -218,22 +208,6 @@
       }
     });
   }
-  function navigate(panDelta, zoomDelta = 0) {
-    if (!active() || inputMode !== "mouse") return;
-    mousePan = Math.max(-1, Math.min(1, mousePan + panDelta));
-    mouseZoom = Math.max(1, Math.min(1.55, mouseZoom + zoomDelta));
-    applyView(performance.now());
-  }
-  $("view-left").addEventListener("click", () => navigate(-.5));
-  $("view-right").addEventListener("click", () => navigate(.5));
-  $("view-center").addEventListener("click", () => { if (active()) { mousePan = 0; mouseZoom = 1.18; applyView(performance.now()); } });
-  $("view-out").addEventListener("click", () => navigate(0, -.1));
-  $("view-in").addEventListener("click", () => navigate(0, .1));
-  $("practice-start").addEventListener("click", resetGame);
-  stage.addEventListener("wheel", event => {
-    if (!active() || inputMode !== "mouse") return;
-    event.preventDefault(); navigate(0, event.deltaY > 0 ? -.06 : .06);
-  }, { passive: false });
   function toStage(event) {
     const box = stage.getBoundingClientRect();
     return { x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height };
@@ -241,12 +215,12 @@
   function beginDrag(item, kind, pointerId = null, dx = 0, dy = 0) {
     const center = view.worldToScreen(item);
     drag = { id: item.id, kind, pointerId, dx, dy, fromX: item.x, fromY: item.y,
-      screenX: center.x, screenY: center.y, screenWidth: item.width * view.scaleX, screenHeight: item.height * view.zoom };
+      screenX: center.x, screenY: center.y, screenWidth: item.width * view.zoom, screenHeight: item.height * view.zoom };
     $("drag-layer").append(item.node); item.node.classList.add("is-held");
     placeHeld(item);
     item.node.focus({ preventScroll: true });
     item.node.setAttribute("aria-pressed", "true");
-    feedback("已拿起" + item.name + (item.carbs === undefined ? "，松开放到桌面其他位置。" : "，送到嘴边并张嘴吃下。"), 2); renderMouth();
+    say("已拿起" + item.name + "，送到下方进食区并张嘴。"); renderMouth();
   }
   function moveDrag(x, y) {
     if (!drag || !active()) return;
@@ -262,32 +236,22 @@
   function finishDrag(cancelled) {
     if (!drag) return;
     const previous = drag, item = items.get(previous.id);
-    const closedMouthDrop = item.carbs !== undefined && !cancelled && active() && inMouth(item) && !mouthOpen();
-    const propAtMouth = item.carbs === undefined && !cancelled && inMouth(item);
+    const closedMouthDrop = !cancelled && active() && inMouth(item) && !mouthOpen();
     drag = null;
     const point = cancelled ? { x: previous.fromX, y: previous.fromY }
       : view.screenToWorld({ x: previous.screenX, y: previous.screenY });
-    item.x = cancelled ? point.x : Math.max(item.width / 2, Math.min(1 - item.width / 2, point.x));
-    item.y = cancelled ? point.y : Math.max(.24 + item.height / 2, Math.min(.74 - item.height / 2, point.y));
+    item.x = Math.max(item.width / 2, Math.min(1 - item.width / 2, point.x));
+    item.y = Math.max(item.height / 2, Math.min(1 - item.height / 2, point.y));
     item.node.classList.remove("is-held"); item.node.removeAttribute("aria-pressed");
     if (previous.pointerId !== null && item.node.hasPointerCapture(previous.pointerId)) item.node.releasePointerCapture(previous.pointerId);
     foodLayer.append(item.node); place(item); renderMouth();
-    if (!cancelled && active()) item.node.focus({ preventScroll: true });
-    if (!cancelled && !propAtMouth && !closedMouthDrop) feedback("已放下" + item.name + "，位置已保留。", 2);
-    if (propAtMouth) feedback(item.name + "是日用品，可以移动，但不能进食。", 4);
     if (closedMouthDrop) feedback("还没有吃下：拿起食品，张嘴或按住空格。", 4);
   }
   function inMouth(item) { return Boolean(drag && drag.id === item.id && drag.screenX >= .405 && drag.screenX <= .595 && drag.screenY >= .795 && drag.screenY <= .985); }
   function tryEat() {
     if (!drag || !mouthOpen()) return false;
     const item = items.get(drag.id);
-    if (!inMouth(item) || item.carbs === undefined) return false;
-    if (practice) {
-      finishDrag(true); closeMouth();
-      feedback("练习成功：已完成拿取和进食动作。可以继续探索，准备好后正式开始。", 8);
-      return true;
-    }
-    if (!rules.eat(game, item.id)) return false;
+    if (!inMouth(item) || !rules.eat(game, item.id)) return false;
     const previous = drag; drag = null;
     if (previous.pointerId !== null && item.node.hasPointerCapture(previous.pointerId)) item.node.releasePointerCapture(previous.pointerId);
     item.node.classList.remove("is-held"); item.node.classList.add("is-eaten");
@@ -302,16 +266,13 @@
     $("mouth-closed").setAttribute("display", open ? "none" : "inline");
     mouthButton.setAttribute("aria-pressed", String(open)); mouthButton.setAttribute("aria-label", open ? "闭嘴" : "张嘴");
     mouthButton.classList.toggle("is-target", Boolean(drag && inMouth(items.get(drag.id))));
-    $("mouth-prompt").hidden = !(active() && drag && inMouth(items.get(drag.id)));
-    $("mouth-prompt").textContent = drag && items.get(drag.id).carbs === undefined ? "这是日用品 · 松开放回桌面" : open ? "已张嘴 · 食品送入即可吃下" : inputMode === "hand" && faceState === "ready" ? "张嘴吃下 · 空格也可以" : "按住空格张嘴";
+    $("mouth-prompt").hidden = !(active() && drag && inMouth(items.get(drag.id)) && !open);
+    $("mouth-prompt").textContent = inputMode === "hand" && faceState === "ready" ? "张嘴吃下 · 空格也可以" : "按住空格张嘴";
   }
   mouthButton.addEventListener("click", () => {
     if (active()) { mouthLatched = !mouthLatched; renderMouth(); tryEat(); }
   });
   document.addEventListener("keydown", event => {
-    if (!drag && active() && inputMode === "mouse" && ["ArrowLeft", "ArrowRight", "+", "-", "="].includes(event.key)) {
-      event.preventDefault(); navigate(event.key === "ArrowLeft" ? -.18 : event.key === "ArrowRight" ? .18 : 0, ["+", "="].includes(event.key) ? .06 : event.key === "-" ? -.06 : 0);
-    }
     if (event.code === "Space" && active() && (!event.target.closest("button") || event.target.closest(".food"))) {
       event.preventDefault(); spaceHeld = true; renderMouth(); tryEat();
     }
@@ -344,13 +305,12 @@
   }
   function returnFromPanel() { const back = panelBack; if (back) openPanel(back); else closePanel(); }
   function resetGame() {
-    finishDrag(true); closeMouth(); practice = false; mousePan = 0; mouseZoom = 1.18; game = rules.create(); rules.start(game);
+    finishDrag(true); closeMouth(); game = rules.create(); rules.start(game);
     for (const item of items.values()) {
-      const original = [...scene.foods, ...scene.props].find(food => food.id === item.id); item.x = original.x; item.y = original.y;
+      const original = scene.foods.find(food => food.id === item.id); item.x = original.x; item.y = original.y;
       item.node.hidden = false; item.node.disabled = false; item.node.classList.remove("is-eaten");
       item.node.removeAttribute("aria-hidden"); item.node.removeAttribute("aria-pressed"); foodLayer.append(item.node); place(item);
     }
-    effectStrength = .4; effectTime = 0; cursorHistory.length = 0;
     feedbackLeft = 0; toast.hidden = true; closePanel(); render(); say("新的一局开始了。在桌面中寻找食品。");
   }
   function openPanel(type, back = null) {
@@ -365,14 +325,14 @@
     content.append(icon, heading, subtitle, body, buttons);
     if (type === "intro") {
       icon.textContent = "♥"; heading.textContent = "Oh No, I’m Low!";
-      subtitle.textContent = "探索桌面，挪开遮挡物，分次补充并观察身体变化。";
-      body.innerHTML = '<ol class="instruction-list"><li><span>01</span><div><strong>自然坐好，点赞开始</strong><p>开启摄像头，正视屏幕约一秒，再竖起拇指开始。</p></div></li><li><span>02</span><div><strong>转头寻找，捏合拿取</strong><p>食品散落在左右桌角。靠近辨认、转头寻找；所有独立物品都能捏合拿起、松开放下。</p></div></li><li><span>03</span><div><strong>分次补充，观察变化</strong><p>把食品送到进食区后张嘴；每次补充后等待，未恢复就继续寻找。等待时可放下手。</p></div></li></ol><p class="simulation-note">本游戏为简化模拟，不能用于判断真实血糖或决定补糖量。也可全程使用鼠标与空格。</p>';
-      buttons.append(action("开启摄像头", () => { openPanel("camera"); beginCamera(); }), action("使用鼠标开始", () => useMouse(), true), action("不计时熟悉操作", () => useMouse(true), true));
+      subtitle.textContent = "从这张凌乱的桌面开始，用手势或鼠标寻找食品。";
+      body.innerHTML = '<ol class="instruction-list"><li><span>01</span><div><strong>自然坐好，点赞开始</strong><p>开启摄像头，正视屏幕约一秒，再竖起拇指开始。</p></div></li><li><span>02</span><div><strong>转头寻找，捏合拿取</strong><p>靠近放大、后退缩小；左右转头查看，食指移动、捏合抓取。</p></div></li><li><span>03</span><div><strong>张嘴进食，放下手等待</strong><p>把食品送到下方进食区后张嘴，也可按空格；补糖等待时可以放下手。</p></div></li></ol><p class="simulation-note">本游戏为简化模拟，不能用于判断真实血糖或决定补糖量。也可全程使用鼠标与空格。</p>';
+      buttons.append(action("开启摄像头", () => { openPanel("camera"); beginCamera(); }), action("使用鼠标开始", useMouse, true));
     } else if (type === "camera") {
       icon.textContent = "👍";
       heading.textContent = game.phase === "intro" ? "点赞，开始寻找" : "点赞，继续游戏";
       subtitle.textContent = "一只手就够了。其余四指握拢，拇指朝上，保持片刻。";
-      body.innerHTML = '<div class="thumb-start-guide"><strong>保持点赞，进度填满后自动开始</strong><span class="thumb-start-progress" role="progressbar" aria-label="点赞确认进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></span></div><div class="hand-instructions"><p><strong>头部查看</strong><span>前后缩放 · 左右转头</span></p><p><strong>捏合／松开</strong><span>拿起／放下物品</span></p><p><strong>真实张嘴</strong><span>空格或点击也可以</span></p></div>';
+      body.innerHTML = '<div class="thumb-start-guide"><strong>保持点赞，进度填满后自动开始</strong><span class="thumb-start-progress" role="progressbar" aria-label="点赞确认进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></span></div><div class="hand-instructions"><p><strong>头部查看</strong><span>前后缩放 · 左右转头</span></p><p><strong>捏合／松开</strong><span>拿起／放下食品</span></p><p><strong>真实张嘴</strong><span>空格或点击也可以</span></p></div>';
       cameraGestureProgress = body.querySelector(".thumb-start-progress");
       cameraStatusText = document.createElement("p"); cameraStatusText.className = "camera-status";
       cameraStatusText.setAttribute("role", "status"); body.append(cameraStatusText);
@@ -391,9 +351,6 @@
     } else if (type === "pause") {
       icon.textContent = "Ⅱ"; heading.textContent = "暂停一下"; subtitle.textContent = "寻找、等待和状态变化都已暂停。";
       buttons.append(action("继续游戏", closePanel), action("查看补充记录", () => openPanel("records", "pause"), true));
-      buttons.append(action(reducedEffects ? "恢复完整感受效果" : "减弱感受效果", () => {
-        reducedEffects = !reducedEffects; render(); openPanel("pause");
-      }, true));
       if (inputMode === "hand") buttons.append(action("互动设置", () => openPanel("camera"), true));
     } else if (type === "restart") {
       icon.textContent = "↻"; heading.textContent = "重新开始这一局？";
@@ -439,12 +396,7 @@
       const recovered = game.phase === "recovered";
       icon.textContent = recovered ? "♥" : "♡"; icon.classList.toggle("broken", !recovered);
       heading.textContent = recovered ? "本局状态已恢复" : "GAME OVER";
-      subtitle.textContent = recovered ? "经过多次补充，你完成了这一局。" : "寻找时间耗尽，模拟状态尚未恢复。";
-      const recap = document.createElement("p"); recap.className = "ending-recap";
-      recap.textContent = !game.records.length ? "本局没有吃下食品。下次可以先不计时练习，再探索两侧桌角。"
-        : "本局摄入：" + game.records.map(row => row.name + "（" + grams(row.carbs) + "g）").join("、") + "。"
-          + (rules.totalCarbs(game) === 0 ? "所选食品未提供碳水补充。" : recovered ? "每次等待中的身体变化，反映了本局的补充过程。" : "这些补充仍未使本局状态恢复；下次尝试更早探索其他区域。");
-      body.append(recap);
+      subtitle.textContent = recovered ? "你完成了这一局。回头看看，刚刚吃下了什么。" : "本局结束";
       const note = document.createElement("p"); note.className = "simulation-note";
       note.textContent = recovered ? "本局结果来自简化的游戏规则，不代表现实中相同食品会带来相同变化。"
         : "现实中的严重低血糖需要他人协助。失去意识时，不应继续喂食或饮水。";
@@ -467,7 +419,7 @@
     const remaining = rules.remainingSearchSeconds(game);
     const timerText = remaining === null ? "--:--"
       : String(Math.floor(remaining / 60)).padStart(2, "0") + ":" + String(remaining % 60).padStart(2, "0");
-    const timerLabel = practice ? "不计时练习" : game.phase === "recovered" ? "已恢复"
+    const timerLabel = game.phase === "recovered" ? "已恢复"
       : ["fading", "gameover"].includes(game.phase) ? "时间到"
       : suspended() ? "已暂停" : isWaiting ? "等待中" : "寻找倒计时";
     if ($("search-time").textContent !== timerText) $("search-time").textContent = timerText;
@@ -475,21 +427,22 @@
     const timerAccess = timerLabel + " " + timerText;
     if ($("search-timer-access").textContent !== timerAccess) $("search-timer-access").textContent = timerAccess;
     stage.dataset.phase = game.phase; stage.dataset.suspended = String(suspended());
+    const strength = rules.symptomStrength(game), effectScale = stage.clientWidth / scene.width;
+    const symptomStyle = [strength.toFixed(3), (2.8 * strength ** 1.5 * effectScale).toFixed(2),
+      (5 * strength * effectScale).toFixed(2)].join(" ");
+    if (symptomStyle !== lastSymptomStyle) {
+      stage.style.setProperty("--symptom-strength", strength.toFixed(3));
+      stage.style.setProperty("--vignette-opacity", (strength ** .65).toFixed(3));
+      stage.style.setProperty("--vision-clear", (84 - 40 * strength).toFixed(2) + "%");
+      stage.style.setProperty("--scene-blur", (2.8 * strength ** 1.5 * effectScale).toFixed(2) + "px");
+      stage.style.setProperty("--peripheral-blur", (5 * strength * effectScale).toFixed(2) + "px");
+      lastSymptomStyle = symptomStyle;
+    }
     $("ui-status-progress").setAttribute("width", String(Math.max(0, 440 * ratio)));
     $("ui-status-progress").setAttribute("fill", level >= rules.config.recovery ? "#7ce6a1" : level < rules.config.danger ? "#fa6d9e" : "url(#ui-amber)");
-    $("ui-time-progress").setAttribute("width", String(1432 * rules.timeRatio(game)));
-    $("ui-time-progress").setAttribute("fill", remaining !== null && remaining <= 15 ? "#ff687e" : "url(#ui-amber)");
-    renderSymptoms();
     $("status-description").textContent = level >= rules.config.recovery ? "本局模拟状态已恢复" : level < rules.config.danger ? "本局模拟状态正在接近危险" : "本局模拟状态尚未恢复";
     $("waiting-layer").hidden = !isWaiting;
-    $("practice-start").hidden = !practice;
-    $("view-controls").hidden = inputMode === "hand";
-    $("view-position").textContent = (inputMode === "hand" ? "转头探索" : "左右键查看 · 滚轮缩放") + " · " + (view.pan < -.35 ? "桌面左侧" : view.pan > .35 ? "桌面右侧" : "正前方");
-    for (const button of $("view-controls").querySelectorAll("button")) button.disabled = !active();
     if (isWaiting) {
-      const food = scene.foods.find(item => item.id === game.pending.foodId);
-      $("waiting-label").textContent = "已摄入" + food.name + " · 正在观察变化";
-      $("waiting-detail").textContent = "本次碳水 " + grams(food.carbs) + "g · 还需 " + Math.ceil(rules.config.waitSeconds - game.waitElapsed) + " 秒 · 可以放下手";
       const progress = game.waitElapsed / rules.config.waitSeconds;
       $("clock-progress").style.strokeDashoffset = String(452.389 * progress);
       $("clock-minute").setAttribute("transform", "rotate(" + (360 * progress) + " 120 120)");
@@ -504,54 +457,23 @@
     updateCameraUI();
     $("interaction-hint").textContent = inputMode === "hand"
       ? isWaiting ? "可以放下手 · 等待状态变化 · Esc 暂停" : "转头查看 · 捏合拿取 · 张嘴进食 · Esc 暂停"
-      : "所有物品可拾放 · 左右键查看 · 滚轮缩放 · 空格张嘴 · Esc 暂停";
+      : "鼠标拖动食品 · 空格张嘴 · Esc 暂停";
     for (const item of items.values()) {
       const eaten = game.consumed.includes(item.id); item.node.disabled = eaten || !active();
       if (eaten && (!isWaiting || game.pending.foodId !== item.id || game.waitElapsed >= .35)) item.node.hidden = true;
     }
-    $("ui-hint-face").textContent = isWaiting ? "稍等片刻" : game.phase === "fading" ? "身体状态正在变差" : inputMode === "hand" ? "前后缩放 · 左右转头查看" : "转头或切换视角 · 寻找桌角食品";
+    $("ui-hint-face").textContent = isWaiting ? "稍等片刻" : game.phase === "fading" ? "身体状态正在变差" : inputMode === "hand" ? "前后缩放 · 左右转头查看" : "鼠标按住食品 · 拖到嘴边";
     $("ui-hint-hand-mouth").textContent = isWaiting ? inputMode === "hand" ? "可以放下手等待" : "可查看补充记录"
       : inputMode === "hand" ? "捏合抓取 · 张嘴进食" : "空格张嘴 · 也可点击嘴巴";
     renderMouth();
   }
-  function renderSymptoms() {
-    const now = performance.now();
-    if (now - lastEffectRender < 33) return;
-    lastEffectRender = now;
-    const amount = reducedEffects ? Math.min(effectStrength, .35) : effectStrength;
-    const moving = !motionPreference.matches && !reducedEffects;
-    stage.style.setProperty("--symptom-dark", String(.04 + .55 * amount * amount));
-    stage.style.setProperty("--symptom-blur", (2.6 * amount * amount).toFixed(2) + "px");
-    stage.style.setProperty("--symptom-clear", (68 - amount * 28).toFixed(1) + "%");
-    stage.style.setProperty("--symptom-breath", String(moving ? .025 * amount * (1 + Math.sin(effectTime * 2)) : 0));
-    stage.style.setProperty("--food-tremor-x", (moving ? Math.sin(effectTime * 19) * amount * 3 : 0).toFixed(2) + "px");
-    stage.style.setProperty("--food-tremor-y", (moving ? Math.sin(effectTime * 23) * amount * 2 : 0).toFixed(2) + "px");
-    stage.dataset.symptom = amount >= .78 ? "3" : amount >= .55 ? "2" : "1";
-    $("symptom-offset-red").setAttribute("dx", String(amount * amount * 2.5));
-    $("symptom-offset-cyan").setAttribute("dx", String(-amount * amount * 2.5));
-    for (let i = 0; i < ghostCursors.length; i++) {
-      const point = cursorHistory[Math.min(cursorHistory.length - 1, (i + 1) * 2)];
-      const ghost = ghostCursors[i]; ghost.hidden = !moving || !point || inputMode !== "hand" || !handTracked || !active();
-      if (point) { ghost.style.left = point.x * 100 + "%"; ghost.style.top = point.y * 100 + "%"; ghost.style.opacity = String(amount * .32 / (i + 1)); }
-    }
-  }
   function frame(now) {
     const seconds = Math.max(0, (now - last) / 1000); last = now;
     applyView(now);
-    const before = game.phase, beforeLevel = game.level; rules.tick(game, seconds, suspended() || practice);
-    if (!suspended()) {
-      effectTime += seconds;
-      effectStrength += (rules.symptomStrength(game) - effectStrength) * (1 - Math.exp(-seconds / 1.2));
-    }
+    const before = game.phase, beforeLevel = game.level; rules.tick(game, seconds, suspended());
     if (!suspended() && feedbackLeft > 0) { feedbackLeft -= seconds; if (feedbackLeft <= 0) toast.hidden = true; }
     if (game.phase !== before) {
-      if (game.phase === "search") {
-        const food = scene.foods.find(item => item.id === game.pending.foodId);
-        const message = food.carbs === 0 ? food.name + "：本次碳水为 0g，未提供补充；观察其他食品。"
-          : food.firstResponse < 1 ? food.name + "：本次模拟反应较慢，尚未恢复；继续寻找。"
-          : food.name + (game.level > game.pending.from ? "：状态有所改善，尚未恢复；继续寻找。" : "：本次补充仍未抵消状态下降；继续寻找。");
-        feedback(message + " 剩余寻找时间已更新。", 7);
-      }
+      if (game.phase === "search") feedback(game.level > game.pending.from ? "状态有所改善，继续在桌面寻找。" : "还没有明显改善，继续在桌面寻找。");
       else if (game.phase === "fading") { finishDrag(true); closeMouth(); feedback("身体状态正在变差……", 2); }
       else if (["recovered", "gameover"].includes(game.phase)) { toast.hidden = true; feedbackLeft = 0; openPanel("ending"); }
     } else if (game.phase === "search" && beforeLevel >= rules.config.danger && game.level < rules.config.danger) {

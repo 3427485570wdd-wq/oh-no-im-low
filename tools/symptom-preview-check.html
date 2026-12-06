@@ -1,0 +1,21 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>渐进视效检查</title>
+<style>body{margin:20px;background:#241322;color:#ffe7ef;font:16px system-ui}button{margin:0 8px 12px 0;padding:8px 16px}iframe{display:block;width:100%;height:calc(100vh - 130px);border:0}pre{margin:0 0 8px}</style>
+<button data-seconds="0">初期 · 30秒</button><button data-seconds="15">中期 · 15秒</button><button data-seconds="25">后期 · 5秒</button><pre id="result">选择阶段，检查实际游戏的模糊、暗角及固定界面。</pre><iframe title="实际游戏视效预览"></iframe>
+<script>
+// Test-only copy: advance the real rules once, then freeze time for visual review.
+const frame=document.querySelector('iframe'),result=document.querySelector('#result');
+for(const button of document.querySelectorAll('button'))button.onclick=async()=>{
+ const seconds=Number(button.dataset.seconds),html=await(await fetch('../index.html')).text();
+ const setup=`const original=window.OhNoImLow.rules;let applied=false;window.OhNoImLow.rules={...original,tick(game,elapsed,suspended){if(!applied&&game.phase==='search'&&!suspended){original.tick(game,${seconds});applied=true;}}};`;
+ const shim='<script defer src="data:text/javascript,'+encodeURIComponent(setup)+'"><'+'/script>';
+ frame.onload=async()=>{
+  const doc=frame.contentDocument,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  for(let i=0;i<100&&!doc.querySelector('#game-dialog')?.open;i++)await wait(100);
+  [...doc.querySelectorAll('#game-dialog button')].find(b=>b.textContent==='使用鼠标开始')?.click();
+  await wait(300);
+  const stage=doc.querySelector('#game-stage');
+  result.textContent='当前剩余：'+doc.querySelector('#search-time').textContent+'；暗角强度：'+stage.style.getPropertyValue('--vignette-opacity')+'；场景模糊：'+stage.style.getPropertyValue('--scene-blur');
+ };
+ frame.srcdoc=html.replace('<head>','<head><base href="'+new URL('../',location.href).href+'">').replace('<script src="./src/app.js" defer>',shim+'<script src="./src/app.js" defer>');
+};
+</script></html>
